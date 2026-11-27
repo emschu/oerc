@@ -1,5 +1,10 @@
 # Changelog oerc
 
+## 0.27.0 - TBD
+- Switch SQLite driver to pure-Go library
+- CI: Upgrade release workflow
+- Dependency updates
+
 ## 0.26.0 - 2026/11/08
 - Fix wrong date formatting in SRF integration
 - Fix XMLTV export to emit a valid `<tv>` root and limit the XMLTV endpoint to 14 days

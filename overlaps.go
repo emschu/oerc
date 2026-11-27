@@ -253,7 +253,7 @@ func findOverlaps(db *gorm.DB, channel *Channel, day time.Time) *map[uint][]uint
 		  AND strftime('%Y-%m-%d %H:%M:00', a.start_date_time) BETWEEN ? AND ?
 		  AND strftime('%Y-%m-%d %H:%M:00', a.start_date_time) < strftime('%Y-%m-%d %H:%M:00', b.end_date_time)
 		  AND strftime('%Y-%m-%d %H:%M:00', a.end_date_time)   > strftime('%Y-%m-%d %H:%M:00', b.start_date_time)
-		ORDER BY a.channel_id, a.start_date_time;
+		ORDER BY a.channel_id, a.start_date_time
 `
 	}
 

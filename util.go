@@ -35,10 +35,10 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/alitto/pond"
+	"github.com/glebarez/sqlite"
 	"github.com/gocolly/colly/v2"
 	"github.com/microcosm-cc/bluemonday"
 	"gorm.io/driver/postgres"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"gorm.io/gorm/schema"
@@ -124,7 +124,7 @@ func getDb() *gorm.DB {
 
 			dBReference = db
 		} else if strings.ToLower(conf.DbType) == "sqlite" {
-			db, err := gorm.Open(sqlite.Open(resolvePath(fmt.Sprintf("%s?_journal_mode=WAL&_busy_timeout=5000&cache=shared", conf.DbHost))), &gorm.Config{
+			db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&cache=shared", resolvePath(conf.DbHost))), &gorm.Config{
 				SkipDefaultTransaction: true,
 				DisableAutomaticPing:   false,
 				Logger:                 gormLogger,

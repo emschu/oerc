@@ -89,20 +89,28 @@ cover: ## run unit tests with coverage output
 	$(GO) test -race -coverprofile=cover.out -coverpkg=./ ./
 	$(GO) tool cover -html=cover.out -o cover.html
 
-# TODO
-# CGO_ENABLED=0 go build -ldflags "-w" -a -o oerc .
-
 # TODO add client compilation
 .PHONY: release
 release: clean ## build release packages for multiple platforms
-	mkdir -p bin/windows; mkdir -p bin/linux-arm; mkdir -p bin/linux-arm64; mkdir -p bin/linux-armv7; mkdir -p bin/linux-386; mkdir -p bin/linux-amd64; mkdir -p bin/osx-arm64
-	GOOS=windows GOARCH=amd64 $(GO) build -o bin/windows/oerc.exe -ldflags "-s -w"
-	GOOS=linux GOARCH=arm $(GO) build -o bin/linux-arm/oerc -ldflags "-s -w"
-	GOOS=linux GOARCH=arm64 $(GO) build -o bin/linux-arm64/oerc -ldflags "-s -w"
-	GOOS=linux GOARCH=arm GOARM=7 $(GO) build -o bin/linux-armv7/oerc -ldflags "-s -w"
-	GOOS=linux GOARCH=386 $(GO) build -o bin/linux-386/oerc -ldflags "-s -w"
-	GOOS=linux GOARCH=amd64 $(GO) build -o bin/linux-amd64/oerc -ldflags "-s -w"
-	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/osx-arm64/oerc -ldflags "-s -w"
+	mkdir -p bin/windows-amd64 bin/windows-arm64 \
+	         bin/darwin-amd64 bin/darwin-arm64 \
+	         bin/linux-amd64 bin/linux-386 bin/linux-armv6 bin/linux-armv7 bin/linux-arm64 \
+	         bin/freebsd-amd64 bin/freebsd-arm64
+	# windows
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -o bin/windows-amd64/oerc.exe -ldflags "-s -w"
+	CGO_ENABLED=0 GOOS=windows GOARCH=arm64 $(GO) build -o bin/windows-arm64/oerc.exe -ldflags "-s -w"
+	# darwin
+	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 $(GO) build -o bin/darwin-amd64/oerc -ldflags "-s -w"
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -o bin/darwin-arm64/oerc -ldflags "-s -w"
+	# linux
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -o bin/linux-amd64/oerc -ldflags "-s -w"
+	CGO_ENABLED=0 GOOS=linux GOARCH=386 $(GO) build -o bin/linux-386/oerc -ldflags "-s -w"
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 $(GO) build -o bin/linux-armv6/oerc -ldflags "-s -w"
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 $(GO) build -o bin/linux-armv7/oerc -ldflags "-s -w"
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -o bin/linux-arm64/oerc -ldflags "-s -w"
+	# freebsd
+	CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 $(GO) build -o bin/freebsd-amd64/oerc -ldflags "-s -w"
+	CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 $(GO) build -o bin/freebsd-arm64/oerc -ldflags "-s -w"
 
 .PHONY: sonarscan
 sonarscan: ## run sonar scanner against local sonarqube
