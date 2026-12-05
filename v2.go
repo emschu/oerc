@@ -30,6 +30,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// searchMaxTimeRangeDays is the maximum allowed length of the time range of a search request
+const searchMaxTimeRangeDays = 21
+
 // respondWithProgramOfWeb answers the request with the program data of the given
 // date range, database errors are answered with http 500 instead of terminating
 // the whole server process
@@ -448,11 +451,6 @@ func getSingleLogEntriesHandler(context *gin.Context) {
 	context.JSON(http.StatusOK, &singleLogEntry)
 }
 
-func clearAllLogEntriesHandler(context *gin.Context) {
-	ClearLogs()
-	context.JSON(http.StatusOK, "OK")
-}
-
 func getKeywordsHandler(context *gin.Context) {
 	config := GetAppConf()
 	context.JSON(http.StatusOK, config.SearchKeywords)
@@ -564,7 +562,22 @@ func getSearchHandler(context *gin.Context) {
 		})
 		return
 	}
-	queryStr = "%" + queryStr + "%"
+
+	// handle the time range params, the default range is used if none is given
+	from, to, err := parseSearchTimeRange(context.Query("from"), context.Query("to"))
+	if err != nil {
+		context.JSON(http.StatusBadRequest, Error{
+			Status:  "400",
+			Message: err.Error(),
+		})
+		return
+	}
+
+	// handle the channel param, 0 or an empty value means "all channels"
+	channel, isValid := isChannelValid(context, context.Query("channel_id"), true)
+	if !isValid {
+		return
+	}
 
 	// handle limit param
 	limitStr := context.Query("limit")
@@ -610,29 +623,101 @@ func getSearchHandler(context *gin.Context) {
 		offset = 100000
 	}
 
-	db := getDb()
-	var programEntryList []ProgramEntry
-	if db.Dialector.Name() == "sqlite" {
-		db.Model(&ProgramEntry{}).Where("start_date_time >= datetime('now', '-1 day') AND (UPPER(title) LIKE ? OR UPPER(description) LIKE ?)", strings.ToUpper(queryStr), strings.ToUpper(queryStr)).
-			Offset(int(offset)).Limit(int(limit)).
-			Order("start_date_time ASC").
-			Preload("ImageLinks").
-			Preload("CollisionEntries").
-			Find(&programEntryList)
-	} else {
-		db.Model(&ProgramEntry{}).Where("start_date_time >= (NOW() - interval '1 day') AND (title ILIKE ? OR description ILIKE ?)", queryStr, queryStr).
-			Offset(int(offset)).Limit(int(limit)).
-			Order("start_date_time ASC").
-			Preload("ImageLinks").
-			Preload("CollisionEntries").
-			Find(&programEntryList)
-	}
-
-	if len(programEntryList) == 0 {
-		context.JSON(http.StatusOK, []ProgramEntry{})
+	programEntryList, err := getSearchResults(queryStr, from, to, channel, int(limit), int(offset))
+	if err != nil {
+		log.Printf("error searching program entries: %v\n", err)
+		context.JSON(http.StatusInternalServerError, Error{Status: "500", Message: "Internal server error"})
 		return
 	}
+	if programEntryList == nil {
+		programEntryList = make([]ProgramEntry, 0)
+	}
 	context.JSON(http.StatusOK, programEntryList)
+}
+
+// parseSearchTimeRange parses and validates the 'from' and 'to' query parameters of the
+// search endpoint. If both parameters are omitted, the default range of the last 24 hours
+// up to the horizon defined by the 'SearchDaysInFuture' configuration is used. If only
+// one boundary is given, the missing one is placed at the maximum allowed distance.
+// The range length is limited to searchMaxTimeRangeDays days.
+func parseSearchTimeRange(fromStr string, toStr string) (time.Time, time.Time, error) {
+	location, _ := time.LoadLocation(GetAppConf().TimeZone)
+	now := time.Now().In(location)
+
+	if len(fromStr) == 0 && len(toStr) == 0 {
+		defaultFrom := now.Add(-24 * time.Hour)
+		endDate := now.Add(time.Duration(GetAppConf().SearchDaysInFuture+1) * 24 * time.Hour)
+		defaultTo := time.Date(endDate.Year(), endDate.Month(), endDate.Day(), 3, 0, 0, 0, location)
+		// keep the default range within the maximum range length
+		if defaultTo.After(defaultFrom.AddDate(0, 0, searchMaxTimeRangeDays)) {
+			defaultTo = defaultFrom.AddDate(0, 0, searchMaxTimeRangeDays)
+		}
+		return defaultFrom, defaultTo, nil
+	}
+
+	var from, to time.Time
+	if len(toStr) > 0 {
+		parsed, err := time.Parse(time.RFC3339, toStr)
+		if err != nil || parsed.IsZero() {
+			return time.Time{}, time.Time{}, fmt.Errorf("invalid 'to' date time parameter")
+		}
+		to = parsed.In(location)
+	}
+	if len(fromStr) > 0 {
+		parsed, err := time.Parse(time.RFC3339, fromStr)
+		if err != nil || parsed.IsZero() {
+			return time.Time{}, time.Time{}, fmt.Errorf("invalid 'from' date time parameter")
+		}
+		from = parsed.In(location)
+	}
+	if len(fromStr) == 0 {
+		// only 'to' is given, use the maximum allowed range length
+		from = to.AddDate(0, 0, -searchMaxTimeRangeDays)
+	}
+	if len(toStr) == 0 {
+		// only 'from' is given, use the maximum allowed range length
+		to = from.AddDate(0, 0, searchMaxTimeRangeDays)
+	}
+	if !to.After(from) {
+		return time.Time{}, time.Time{}, fmt.Errorf("invalid date range, end is before or equal to start")
+	}
+	if to.After(from.AddDate(0, 0, searchMaxTimeRangeDays)) {
+		return time.Time{}, time.Time{}, fmt.Errorf("invalid date range, exceeds limit of %d days", searchMaxTimeRangeDays)
+	}
+	return from, to, nil
+}
+
+// getSearchResults returns program entries whose title or description contain the given
+// query string (case-insensitive) and whose broadcast time overlaps the given time range.
+// A nil channel searches all channels. Limit and offset are applied for pagination.
+func getSearchResults(queryStr string, from time.Time, to time.Time, channel *Channel, limit int, offset int) ([]ProgramEntry, error) {
+	db := getDb()
+	var programEntryList []ProgramEntry
+
+	query := db.Model(&ProgramEntry{}).
+		Where("start_date_time <= ? AND end_date_time >= ?", to, from).
+		Offset(offset).
+		Limit(limit).
+		Order("start_date_time ASC").
+		Preload("ImageLinks").
+		Preload("CollisionEntries")
+
+	if channel != nil {
+		query = query.Where("channel_id", channel.ID)
+	}
+
+	likePattern := "%" + queryStr + "%"
+	if db.Dialector.Name() == "sqlite" {
+		query = query.Where("(UPPER(title) LIKE ? OR UPPER(description) LIKE ?)", strings.ToUpper(likePattern), strings.ToUpper(likePattern))
+	} else {
+		query = query.Where("(title ILIKE ? OR description ILIKE ?)", likePattern, likePattern)
+	}
+
+	result := query.Find(&programEntryList)
+	if result.Error != nil {
+		return nil, fmt.Errorf("error searching program entries: %w", result.Error)
+	}
+	return programEntryList, nil
 }
 
 func getXMLTvHandler(context *gin.Context) {

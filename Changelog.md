@@ -1,9 +1,8 @@
 # Changelog oerc
 
-## 0.27.0 - TBD
-- Switch SQLite driver to pure-Go library
-- CI: Upgrade release workflow
-- Dependency updates
+## Unreleased
+- API: add time range (`from`, `to`) and `channel_id` filter to the `/search` endpoint
+- Add a human-readable API documentation (`docs/API.md`) and link it from the README
 
 ## 0.26.0 - 2026/11/08
 - Fix wrong date formatting in SRF integration

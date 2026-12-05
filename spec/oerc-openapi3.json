@@ -12,7 +12,7 @@
       "url": "http://www.gnu.org/licenses/agpl-3.0.de.html"
     },
     "title": "oerc-api",
-    "version": "v2.2"
+    "version": "v2.3"
   },
   "servers": [
     {
@@ -748,23 +748,6 @@
         }
       }
     },
-    "/log/clear": {
-      "delete": {
-        "operationId": "logClearAllDELETE",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "OK all cleared"
-          }
-        }
-      }
-    },
     "/recommendations": {
       "get": {
         "operationId": "recommendationsGET",
@@ -858,39 +841,85 @@
     },
     "/search": {
       "get": {
+        "description": "Search program entries by a query string within an optional time range and an optional channel filter. The query string is matched case-insensitively against the title and the description of the program entries. An entry matches the time range if its broadcast time overlaps any moment between 'from' and 'to', so a program that started before 'from' but is still running is included. The time range must not exceed 21 days.",
         "operationId": "searchGET",
         "parameters": [
           {
             "allowEmptyValue": false,
-            "description": "query string",
+            "description": "query string, 3-150 characters, matched case-insensitively against title and description",
             "in": "query",
             "name": "query",
-            "required": false,
+            "required": true,
             "schema": {
+              "maxLength": 150,
+              "minLength": 3,
               "type": "string"
             },
             "style": "form"
           },
           {
             "allowEmptyValue": true,
-            "description": "result limit, default is 250",
+            "description": "start of the requested time range, RFC3339 format, programs overlapping this moment are included, defaults to 24 hours in the past if 'from' and 'to' are omitted",
             "in": "query",
-            "name": "limit",
+            "name": "from",
             "required": false,
             "schema": {
-              "format": "uint64",
+              "format": "date-time",
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "allowEmptyValue": true,
+            "description": "end of the requested time range, RFC3339 format, programs overlapping this moment are included, defaults to the horizon defined by the SearchDaysInFuture configuration if 'from' and 'to' are omitted, if only one boundary is given the other one is placed at the maximum distance of 21 days",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "allowEmptyValue": true,
+            "description": "channel id to restrict the search to a single channel, 0 or omitted means all channels",
+            "in": "query",
+            "name": "channel_id",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             },
             "style": "form"
           },
           {
             "allowEmptyValue": true,
-            "description": "result offset, useful for result pagination, default is 0",
+            "description": "result limit, default is 250, maximum is 5000",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 250,
+              "format": "uint64",
+              "maximum": 5000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "style": "form"
+          },
+          {
+            "allowEmptyValue": true,
+            "description": "result offset, useful for result pagination, default is 0, maximum is 100000",
             "in": "query",
             "name": "offset",
             "required": false,
             "schema": {
+              "default": 0,
               "format": "uint64",
+              "maximum": 100000,
+              "minimum": 0,
               "type": "integer"
             },
             "style": "form"
@@ -908,7 +937,7 @@
                 }
               }
             },
-            "description": "OK query"
+            "description": "OK, list of matching program entries, empty array if nothing matched"
           },
           "400": {
             "content": {
@@ -918,7 +947,27 @@
                 }
               }
             },
-            "description": "Error, bad request, a query string must be provided"
+            "description": "Error, bad request, invalid query string, time range, channel id, limit or offset parameter"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "unknown channel id"
+          },
+          "500": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "500 message"
           }
         }
       }
