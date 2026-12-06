@@ -36,5 +36,5 @@ ENV TZ=Europe/Berlin
 COPY --from=build /app/oerc /app/oerc
 RUN chmod +x /app/oerc
 EXPOSE 8080
-ADD internal/config/.oerc.docker.yaml /app/.oerc.yaml
+ADD internal/assets/config/.oerc.docker.yaml /app/.oerc.yaml
 ENTRYPOINT ["/app/oerc", "-c", "/app/.oerc.yaml"]
