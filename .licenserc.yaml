@@ -49,6 +49,9 @@ header:
     - 'client/node_modules/**'
     - 'client/dist/**'
     - '.github/workflows/**.yaml'
+    - 'internal/assets/client/**'
+    - 'internal/assets/config/**'
+    - 'docs/**'
 
   comment: on-failure
 

@@ -1,6 +1,7 @@
 # Changelog oerc
 
 ## Unreleased
+- New project structure
 - API: add time range (`from`, `to`) and `channel_id` filter to the `/search` endpoint
 - Add a human-readable API documentation (`docs/API.md`) and link it from the README
 
