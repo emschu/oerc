@@ -1,0 +1,136 @@
+// Package search matches configured keywords against program items and stores
+// the resulting recommendations.
+package search
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/emschu/oerc/internal/config"
+	"github.com/emschu/oerc/internal/model"
+	"github.com/emschu/oerc/internal/store"
+)
+
+// SearchProgram creates recommendations for the coming days.
+func SearchProgram(ctx context.Context, s *store.Store, cfg config.AppConfig) error {
+	now := time.Now()
+	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	endDate := now.Add(time.Duration(cfg.SearchDaysInFuture+1) * 24 * time.Hour)
+	end := time.Date(endDate.Year(), endDate.Month(), endDate.Day(), 3, 0, 0, 0, now.Location())
+
+	excluded, err := GetExcludedChannels(ctx, s.DB, cfg)
+	if err != nil {
+		return err
+	}
+	response, err := s.GetProgramOf(ctx, &start, &end, nil)
+	if err != nil || response == nil {
+		return fmt.Errorf("retrieve program for search range %s-%s: %w", start, end, err)
+	}
+
+	matches := make([]model.ProgramEntry, 0)
+	skipped := 0
+	for _, entry := range *response {
+		if entry.IsDeprecated || IsChannelExcluded(excluded, &entry) {
+			skipped++
+			continue
+		}
+		keywords := make([]string, 0)
+		for _, word := range cfg.SearchKeywords {
+			if strings.Contains(strings.ToLower(entry.Title), strings.ToLower(word)) ||
+				strings.Contains(strings.ToLower(entry.Description), strings.ToLower(word)) ||
+				strings.Contains(strings.ToLower(entry.Tags), strings.ToLower(word)) {
+				matches = append(matches, entry)
+				keywords = append(keywords, word)
+			}
+		}
+		matches = UniqueProgramEntryList(&matches)
+		if len(keywords) == 0 {
+			continue
+		}
+		if err := storeRecommendation(ctx, s.DB, &entry, UniqueStrSlice(&keywords)); err != nil {
+			return err
+		}
+	}
+
+	log.Printf("Found %v search results in tv program of today + %d days. Searched in %d program entries.\n",
+		len(matches), cfg.SearchDaysInFuture, len(*response)-skipped)
+	return nil
+}
+
+func storeRecommendation(ctx context.Context, db *gorm.DB, entry *model.ProgramEntry, keywords []string) error {
+	var recommendation model.Recommendation
+	if err := db.WithContext(ctx).Model(&model.Recommendation{}).
+		Where("program_entry_id = ?", entry.ID).First(&recommendation).Error; err != nil && err != gorm.ErrRecordNotFound {
+		return fmt.Errorf("find recommendation: %w", err)
+	}
+	now := time.Now()
+	recommendation.CreatedAt = &now
+	recommendation.ProgramEntry = *entry
+	recommendation.ProgramEntryID = entry.ID
+	recommendation.ChannelID = entry.ChannelID
+	recommendation.StartDateTime = entry.StartDateTime
+	recommendation.Keywords = strings.Join(keywords, ",")
+	if recommendation.ID > 0 {
+		return db.WithContext(ctx).Model(&recommendation).Updates(map[string]any{
+			"keywords": recommendation.Keywords, "start_date_time": entry.StartDateTime,
+			"channel_id": entry.ChannelID,
+		}).Error
+	}
+	return db.WithContext(ctx).Create(&recommendation).Error
+}
+
+// GetExcludedChannels resolves configured channel names to database IDs.
+func GetExcludedChannels(ctx context.Context, db *gorm.DB, cfg config.AppConfig) (*[]uint, error) {
+	ids := make([]uint, 0)
+	for _, name := range cfg.SearchSkipChannels {
+		var channel model.Channel
+		err := db.WithContext(ctx).Model(&model.Channel{}).
+			Where("is_deprecated is false AND title = ?", name).First(&channel).Error
+		switch {
+		case err != nil && err != gorm.ErrRecordNotFound:
+			return nil, fmt.Errorf("find skipped channel %s: %w", name, err)
+		case channel.ID == 0:
+			log.Printf("Problem with channel name '%s'. Could not find it in database. Skipping this entry.\n", name)
+		default:
+			ids = append(ids, channel.ID)
+		}
+	}
+	return &ids, nil
+}
+
+// UniqueStrSlice removes duplicate strings, keeping their order.
+func UniqueStrSlice(stringSlice *[]string) []string {
+	seen := make(map[string]bool)
+	result := make([]string, 0)
+	for _, item := range *stringSlice {
+		if !seen[item] {
+			seen[item] = true
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
+// UniqueProgramEntryList removes duplicate program items by ID.
+func UniqueProgramEntryList(entries *[]model.ProgramEntry) []model.ProgramEntry {
+	seen := make(map[uint]bool)
+	result := make([]model.ProgramEntry, 0)
+	for _, entry := range *entries {
+		if !seen[entry.ID] {
+			seen[entry.ID] = true
+			result = append(result, entry)
+		}
+	}
+	return result
+}
+
+// IsChannelExcluded reports whether an item's channel is excluded from search.
+func IsChannelExcluded(excluded *[]uint, entry *model.ProgramEntry) bool {
+	return slices.Contains(*excluded, entry.ChannelID)
+}

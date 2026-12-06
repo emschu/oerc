@@ -17,13 +17,12 @@
 # If not, see <https://www.gnu.org/licenses/>.
 SHELL := /bin/bash
 
-APP_VERSION_DOT = "0.26.0"
-APP_VERSION_STR = "0-26-0"
+APP_VERSION_DOT = "0.28.0"
+APP_VERSION_STR = "0-28-0"
 
 GO := GO111MODULE=on go
 GO_PATH = $(shell $(GO) env GOPATH)
 GO_REVIVE = $(GO_PATH)/bin/revive
-GO_RICE = $(GO_PATH)/bin/rice
 
 SCHEMATHESIS_BIN = ~/.local/bin/schemathesis
 
@@ -46,17 +45,18 @@ clean: ## clean up project
 .PHONY: setup
 setup: ## install required project and (dev) dependencies
 	$(GO) mod download
-	$(GO) install github.com/GeertJohan/go.rice/rice@latest
 	$(GO) install github.com/mgechev/revive@latest
 	python -m pip install --user schemathesis
 
 .PHONY: frontend
-frontend: ## build the frontend and the static rice box file
+frontend: ## build the frontend and refresh the embedded assets
 	cd client; npm run build-prod
+	rm -rf internal/assets/client
+	cp -r client/dist/client/browser internal/assets/client
 
 .PHONY: build
 build: ## build dev version of application
-	$(GO) build -race -o bin/oerc
+	$(GO) build -race -o bin/oerc cmd/oerc/main.go
 
 .PHONY: lint
 lint: ## linting the code
@@ -74,9 +74,9 @@ test: ## run unit, integration and api tests
 
 .PHONY: integration-test-prepare
 integration-test-prepare: ## start (local) oerc server to run integration tests against
-	@$(GO) build -race -o bin/oerc
+	@$(GO) build -race -o bin/oerc cmd/oerc/main.go
 	@if [[ -a server.PID ]]; then kill -9 "$$(cat server.PID)" || rm server.PID || true; fi
-	@bin/oerc -c config/.oerc.dist.yaml server & echo $$! > server.PID
+	@bin/oerc -c internal/assets/config/.oerc.dist.yaml server & echo $$! > server.PID
 	-sleep 5
 
 .PHONY: integration-test
@@ -89,28 +89,16 @@ cover: ## run unit tests with coverage output
 	$(GO) test -race -coverprofile=cover.out -coverpkg=./ ./
 	$(GO) tool cover -html=cover.out -o cover.html
 
-# TODO add client compilation
 .PHONY: release
-release: clean ## build release packages for multiple platforms
-	mkdir -p bin/windows-amd64 bin/windows-arm64 \
-	         bin/darwin-amd64 bin/darwin-arm64 \
-	         bin/linux-amd64 bin/linux-386 bin/linux-armv6 bin/linux-armv7 bin/linux-arm64 \
-	         bin/freebsd-amd64 bin/freebsd-arm64
-	# windows
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -o bin/windows-amd64/oerc.exe -ldflags "-s -w"
-	CGO_ENABLED=0 GOOS=windows GOARCH=arm64 $(GO) build -o bin/windows-arm64/oerc.exe -ldflags "-s -w"
-	# darwin
-	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 $(GO) build -o bin/darwin-amd64/oerc -ldflags "-s -w"
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -o bin/darwin-arm64/oerc -ldflags "-s -w"
-	# linux
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -o bin/linux-amd64/oerc -ldflags "-s -w"
-	CGO_ENABLED=0 GOOS=linux GOARCH=386 $(GO) build -o bin/linux-386/oerc -ldflags "-s -w"
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 $(GO) build -o bin/linux-armv6/oerc -ldflags "-s -w"
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 $(GO) build -o bin/linux-armv7/oerc -ldflags "-s -w"
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -o bin/linux-arm64/oerc -ldflags "-s -w"
-	# freebsd
-	CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 $(GO) build -o bin/freebsd-amd64/oerc -ldflags "-s -w"
-	CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 $(GO) build -o bin/freebsd-arm64/oerc -ldflags "-s -w"
+release: clean frontend ## build release packages for multiple platforms
+	mkdir -p bin/windows; mkdir -p bin/linux-arm; mkdir -p bin/linux-arm64; mkdir -p bin/linux-armv7; mkdir -p bin/linux-386; mkdir -p bin/linux-amd64; mkdir -p bin/osx-arm64
+	GOOS=windows GOARCH=amd64 $(GO) build -o bin/windows/oerc.exe -ldflags "-s -w" cmd/oerc/main.go
+	GOOS=linux GOARCH=arm $(GO) build -o bin/linux-arm/oerc -ldflags "-s -w" cmd/oerc/main.go
+	GOOS=linux GOARCH=arm64 $(GO) build -o bin/linux-arm64/oerc -ldflags "-s -w" cmd/oerc/main.go
+	GOOS=linux GOARCH=arm GOARM=7 $(GO) build -o bin/linux-armv7/oerc -ldflags "-s -w" cmd/oerc/main.go
+	GOOS=linux GOARCH=386 $(GO) build -o bin/linux-386/oerc -ldflags "-s -w" cmd/oerc/main.go
+	GOOS=linux GOARCH=amd64 $(GO) build -o bin/linux-amd64/oerc -ldflags "-s -w" cmd/oerc/main.go
+	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/osx-arm64/oerc -ldflags "-s -w" cmd/oerc/main.go
 
 .PHONY: sonarscan
 sonarscan: ## run sonar scanner against local sonarqube
@@ -121,9 +109,8 @@ sonarscan: ## run sonar scanner against local sonarqube
 
 .PHONY: version
 version: ## populate the current version defined in this make file
-	sed -r -i 's/version\s*=\s*"([0-9]+.[0-9]+.[0-9]+)"/version       = "'$(APP_VERSION_DOT)'"/g' main.go
+	sed -r -i 's/Version = "([0-9]+.[0-9]+.[0-9]+)"/Version = "'$(APP_VERSION_DOT)'"/g' internal/app/version.go
 	sed -r -i 's/([0-9]+.[0-9]+.[0-9]+, License:)/'$(APP_VERSION_DOT)', License:/g' README.md
 	sed -r -i 's/"version": "([0-9]+.[0-9]+.[0-9]+)"/"version": "'$(APP_VERSION_DOT)'"/g' client/package.json
-	cd client; npm ci;
+	cd client; npm i;
 	make frontend
-	$(GO_RICE) embed-go

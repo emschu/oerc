@@ -25,7 +25,6 @@ header:
 
   paths-ignore:
     - '**/.idea/**'
-    - 'rice-box.go'
     - 'spec/**'
     - '**/*.md'
     - '**/go.mod'

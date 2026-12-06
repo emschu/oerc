@@ -10,7 +10,7 @@ http://127.0.0.1:8080/api/v2
 
 The base URL depends on the `ServerHost` and `ServerPort` configuration values in
 `.oerc.yaml`. The machine-readable OpenAPI 3 contract of this API is served by the
-server itself at [`/spec/oerc-openapi3.json`](../spec/oerc-openapi3.json)
+server itself at [`/spec/oerc-openapi3.json`](../internal/assets/spec/oerc-openapi3.json)
 (e.g. `http://127.0.0.1:8080/spec/oerc-openapi3.json`) and is the authoritative
 description of all request and response schemas.
 

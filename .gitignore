@@ -4,6 +4,7 @@ vendor
 out
 docs/.hypothesis
 .hypothesis
+.schemathesis
 oerc
 cover.out
 cover.html
