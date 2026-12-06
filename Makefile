@@ -56,7 +56,7 @@ frontend: ## build the frontend and refresh the embedded assets
 
 .PHONY: build
 build: ## build dev version of application
-	$(GO) build -race -o bin/oerc cmd/oerc/main.go
+	$(GO) build -race -o bin/oerc ./cmd/oerc
 
 .PHONY: lint
 lint: ## linting the code
@@ -70,11 +70,10 @@ lint-fix: ## lint-fix the code
 .PHONY: test
 test: ## run unit, integration and api tests
 	$(GO) test -v -race ./...
-	$(GO) test -v -trace=/dev/null .
 
 .PHONY: integration-test-prepare
 integration-test-prepare: ## start (local) oerc server to run integration tests against
-	@$(GO) build -race -o bin/oerc cmd/oerc/main.go
+	@$(GO) build -race -o bin/oerc ./cmd/oerc
 	@if [[ -a server.PID ]]; then kill -9 "$$(cat server.PID)" || rm server.PID || true; fi
 	@bin/oerc -c internal/assets/config/.oerc.dist.yaml server & echo $$! > server.PID
 	-sleep 5
@@ -86,19 +85,19 @@ integration-test: ## run OpenAPI schema conformity HTTP tests
 
 .PHONY: cover
 cover: ## run unit tests with coverage output
-	$(GO) test -race -coverprofile=cover.out -coverpkg=./ ./
+	$(GO) test -race -coverprofile=cover.out -coverpkg=./... ./...
 	$(GO) tool cover -html=cover.out -o cover.html
 
 .PHONY: release
 release: clean frontend ## build release packages for multiple platforms
 	mkdir -p bin/windows; mkdir -p bin/linux-arm; mkdir -p bin/linux-arm64; mkdir -p bin/linux-armv7; mkdir -p bin/linux-386; mkdir -p bin/linux-amd64; mkdir -p bin/osx-arm64
-	GOOS=windows GOARCH=amd64 $(GO) build -o bin/windows/oerc.exe -ldflags "-s -w" cmd/oerc/main.go
-	GOOS=linux GOARCH=arm $(GO) build -o bin/linux-arm/oerc -ldflags "-s -w" cmd/oerc/main.go
-	GOOS=linux GOARCH=arm64 $(GO) build -o bin/linux-arm64/oerc -ldflags "-s -w" cmd/oerc/main.go
-	GOOS=linux GOARCH=arm GOARM=7 $(GO) build -o bin/linux-armv7/oerc -ldflags "-s -w" cmd/oerc/main.go
-	GOOS=linux GOARCH=386 $(GO) build -o bin/linux-386/oerc -ldflags "-s -w" cmd/oerc/main.go
-	GOOS=linux GOARCH=amd64 $(GO) build -o bin/linux-amd64/oerc -ldflags "-s -w" cmd/oerc/main.go
-	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/osx-arm64/oerc -ldflags "-s -w" cmd/oerc/main.go
+	GOOS=windows GOARCH=amd64 $(GO) build -o bin/windows/oerc.exe -ldflags "-s -w" ./cmd/oerc
+	GOOS=linux GOARCH=arm $(GO) build -o bin/linux-arm/oerc -ldflags "-s -w" ./cmd/oerc
+	GOOS=linux GOARCH=arm64 $(GO) build -o bin/linux-arm64/oerc -ldflags "-s -w" ./cmd/oerc
+	GOOS=linux GOARCH=arm GOARM=7 $(GO) build -o bin/linux-armv7/oerc -ldflags "-s -w" ./cmd/oerc
+	GOOS=linux GOARCH=386 $(GO) build -o bin/linux-386/oerc -ldflags "-s -w" ./cmd/oerc
+	GOOS=linux GOARCH=amd64 $(GO) build -o bin/linux-amd64/oerc -ldflags "-s -w" ./cmd/oerc
+	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/osx-arm64/oerc -ldflags "-s -w" ./cmd/oerc
 
 .PHONY: sonarscan
 sonarscan: ## run sonar scanner against local sonarqube

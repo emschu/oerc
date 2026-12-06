@@ -5,7 +5,7 @@ out
 docs/.hypothesis
 .hypothesis
 .schemathesis
-oerc
+/oerc
 cover.out
 cover.html
 server.PID
