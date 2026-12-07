@@ -24,8 +24,7 @@ COPY go.mod ./
 COPY go.sum ./
 RUN go mod download && mkdir /app/project
 COPY . ./project
-RUN cd ./project && go build -o /app/oerc
-
+RUN cd ./project && go build -o /app/oerc cmd/oerc
 
 FROM golang:1.26-alpine
 MAINTAINER emschu <emschu@mailbox.org>
