@@ -1,0 +1,167 @@
+// oerc, alias oer-collector
+// Copyright (C) 2021-2026 emschu[aet]mailbox.org
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public
+// License along with this program.
+// If not, see <https://www.gnu.org/licenses/>.
+
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/emschu/oerc/internal/app"
+	"github.com/emschu/oerc/internal/config"
+	"github.com/emschu/oerc/internal/model"
+)
+
+func newTestServer(t *testing.T) *Server {
+	t.Helper()
+	cfg := config.AppConfig{
+		DbType: "sqlite", DbHost: filepath.Join(t.TempDir(), "test.sqlite"),
+		TimeZone: "UTC", ServerHost: "127.0.0.1", ServerPort: 8080,
+		SearchDaysInFuture: 5,
+	}
+	a, err := app.New(cfg)
+	if err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	gin.SetMode(gin.TestMode)
+	return New(a)
+}
+
+func createChannel(t *testing.T, s *Server) model.Channel {
+	t.Helper()
+	channel := model.Channel{ManagedRecord: model.ManagedRecord{
+		Title: "test channel", URL: "https://example.org", Hash: model.BuildHash([]string{"test-channel"}),
+	}}
+	if err := s.Store.DB.Create(&channel).Error; err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	return channel
+}
+
+func performGet(s *Server, target string, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, target, nil)
+	handler(c)
+	return recorder
+}
+
+func TestDbErrorsAreReturnedInsteadOfFatal(t *testing.T) {
+	s := newTestServer(t)
+	sqlDB, err := s.Store.DB.DB()
+	if err != nil {
+		t.Fatalf("get sql db: %v", err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+	now, later := time.Now(), time.Now().Add(time.Hour)
+	if _, err := s.getProgramOfWeb(t.Context(), &now, &later, nil); err == nil {
+		t.Fatal("expected an error from getProgramOfWeb on a closed database")
+	}
+	if _, err := s.Store.GetChannels(t.Context()); err == nil {
+		t.Fatal("expected an error from GetChannels on a closed database")
+	}
+}
+
+func TestGetLogEntriesHandlerPagination(t *testing.T) {
+	s := newTestServer(t)
+	for i := range 251 {
+		if err := s.Store.DB.Create(&model.LogEntry{Message: fmt.Sprintf("entry %d", i)}).Error; err != nil {
+			t.Fatalf("create log entry: %v", err)
+		}
+	}
+	first := performGet(s, "/api/v2/log?page=0", s.getLogEntriesHandler)
+	if first.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", first.Code)
+	}
+	var page LogEntriesResponse
+	if err := json.Unmarshal(first.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if page.PageCount != 2 || page.PageSize != 250 || page.Size != 250 || page.EntryCount != 251 {
+		t.Fatalf("unexpected pagination: %+v", page)
+	}
+	last := performGet(s, "/api/v2/log?page=1", s.getLogEntriesHandler)
+	var lastPage LogEntriesResponse
+	if err := json.Unmarshal(last.Body.Bytes(), &lastPage); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if lastPage.Size != 1 {
+		t.Fatalf("expected 1 element on the last page, got %d", lastPage.Size)
+	}
+}
+
+func TestGetXMLTvHandlerRangeLimits(t *testing.T) {
+	s := newTestServer(t)
+	tooLarge := performGet(s, "/api/v2/xmltv?from=2026-01-01T00:00:00Z&to=2026-03-01T00:00:00Z", s.getXMLTvHandler)
+	if tooLarge.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for a too large range, got %d", tooLarge.Code)
+	}
+	small := performGet(s, "/api/v2/xmltv?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z", s.getXMLTvHandler)
+	if small.Code != http.StatusOK {
+		t.Fatalf("expected 200 for a small range, got %d: %s", small.Code, small.Body.String())
+	}
+	if !strings.Contains(small.Body.String(), "ORF Sport +") {
+		t.Fatalf("expected an XMLTV document containing the channel catalog, got: %.80s", small.Body.String())
+	}
+}
+
+func TestGetSearchHandlerValidationErrors(t *testing.T) {
+	s := newTestServer(t)
+	invalid := []string{
+		"?", "?query=ab", "?query=searchtest&from=nodate", "?query=searchtest&to=nodate",
+		"?query=searchtest&from=2026-01-10T00:00:00Z&to=2026-01-01T00:00:00Z",
+		"?query=searchtest&from=2026-01-01T00:00:00Z&to=2026-03-01T00:00:00Z",
+		"?query=searchtest&limit=abc", "?query=searchtest&offset=abc", "?query=searchtest&channel_id=abc",
+	}
+	for _, query := range invalid {
+		recorder := performGet(s, "/api/v2/search"+query, s.getSearchHandler)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for '%s', got %d: %s", query, recorder.Code, recorder.Body.String())
+		}
+	}
+	unknown := performGet(s, "/api/v2/search?query=searchtest&channel_id=999999", s.getSearchHandler)
+	if unknown.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for an unknown channel, got %d", unknown.Code)
+	}
+	boundary := performGet(s, "/api/v2/search?query=searchtest&from=2026-01-01T00:00:00Z&to=2026-01-22T00:00:00Z", s.getSearchHandler)
+	if boundary.Code != http.StatusOK || boundary.Body.String() != "[]" {
+		t.Fatalf("expected an empty array for a maximum-length range, got %d: %s", boundary.Code, boundary.Body.String())
+	}
+}
+
+func TestParseSearchTimeRangeCappedDefault(t *testing.T) {
+	s := newTestServer(t)
+	s.App.Config.SearchDaysInFuture = 100
+	from, to, err := s.parseSearchTimeRange("", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !from.Before(to) || to.Sub(from) > searchMaxTimeRangeDays*24*time.Hour {
+		t.Fatalf("default range must be capped at %d days, got %s - %s", searchMaxTimeRangeDays, from, to)
+	}
+}

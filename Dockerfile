@@ -24,8 +24,7 @@ COPY go.mod ./
 COPY go.sum ./
 RUN go mod download && mkdir /app/project
 COPY . ./project
-RUN cd ./project && go build -o /app/oerc
-
+RUN cd ./project && go build -o /app/oerc -ldflags "-s -w" ./cmd/oerc
 
 FROM golang:1.26-alpine
 MAINTAINER emschu <emschu@mailbox.org>
@@ -36,5 +35,5 @@ ENV TZ=Europe/Berlin
 COPY --from=build /app/oerc /app/oerc
 RUN chmod +x /app/oerc
 EXPOSE 8080
-ADD config/.oerc.docker.yaml /app/.oerc.yaml
+ADD internal/assets/config/.oerc.docker.yaml /app/.oerc.yaml
 ENTRYPOINT ["/app/oerc", "-c", "/app/.oerc.yaml"]

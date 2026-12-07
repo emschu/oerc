@@ -48,7 +48,7 @@ regions in general.
 # Setup & Run
 
 ```shell
-go install github.com/emschu/oerc@latest
+go install github.com/emschu/oerc/cmd/oerc@latest
 ```
 
 ## Download and start pre-built executable
@@ -65,7 +65,7 @@ $ docker-compose up
 
 ## Manual Installation
 
-1. Install the application with Go using the following command: `go install github.com/emschu/oerc@latest`
+1. Install the application with Go using the following command: `go install github.com/emschu/oerc/cmd/oerc@latest`
 
 2. Setup a database:  
 
@@ -92,7 +92,7 @@ USAGE:
    oerc [global options] command [command options]
 
 VERSION:
-   0.26.0, License: AGPLv3, https://github.com/emschu/oerc
+   0.28.0, License: AGPLv3, https://github.com/emschu/oerc
 
 DESCRIPTION:
    Fetch, view and search TV program data of public-law stations in Germany, Switzerland and Austria
@@ -120,7 +120,7 @@ GLOBAL OPTIONS:
 ### Configuration options
 
 The following preferences are important to understand your possibilities to control this software.
-You can find the default configuration file [here](./config/.oerc_default.dist.yaml). Running `oerc init` will create this file at `~/.oerc.yaml`.
+You can find the default configuration file [here](./internal/assets/config/.oerc_default.dist.yaml). Running `oerc init` will create this file at `~/.oerc.yaml`.
 
 If you don't want to put your configuration in the user's home directory, you can also use the
 `-c <path-to-your-oerc>.yaml`
@@ -251,11 +251,13 @@ to be available too. If you use PostgreSQL, ensure to enable the PostgreSQL data
 - [MediathekView(Web)-Project](https://github.com/mediathekview)
 - [MediathekDirekt](https://mediathekdirekt.de/) + [Sources](https://gitlab.com/mediathekdirekt/mediathekdirekt)
 
-### OpenAPI 3 specification
+### API documentation
 
-If you run the (backend) server (`oerc server`), an OpenAPI 3 specification is shipped at
-`http://localhost:8080/spec/oerc-openapi3.json`. Or have a look at the
-API specification files in [this directory](./docs).
+The human-readable API documentation can be found in [docs/API.md](./docs/API.md).
+
+If you run the (backend) server (`oerc server`), the machine-readable OpenAPI 3 specification
+is shipped at `http://localhost:8080/spec/oerc-openapi3.json`. Or have a look at the
+API specification file in [this directory](./internal/assets/spec/oerc-openapi3.json).
 
 ## License
 

@@ -1,0 +1,46 @@
+# oerc configuration file
+# db settings (sqlite)
+DbType: sqlite
+DbHost: oerc_db.sqlite
+DbPort:
+DbName: oer_server_dev
+DbSchema:
+DbUser:
+DbPassword:
+DbSSLEnabled: false
+# general fetch settings
+Debug: false
+ProfilingEnabled: false
+ForceUpdate: false
+TimeToRefreshInMinutes: 360
+DaysInPast: 2
+DaysInFuture: 7
+EnableARD: true
+EnableZDF: true
+EnableORF: true
+EnableSRF: true
+EnableProgramEntryCollection: true
+EnableTVShowCollection: true
+ProxyUrl:
+TimeZone: Europe/Berlin
+# backend server settings
+ServerHost: 127.0.0.1
+ServerPort: 8080
+# client server settings
+ClientEnabled: true
+# search settings
+SearchDaysInFuture: 5
+# feel free to compose the following list of keywords as you want. They are used case-insensitive.
+SearchKeywords:
+  - Loriot
+  - Garten
+SearchSkipChannels:
+  - KIKA
+  - ORF Sport +
+# if you don't know what this means, you should probably keep this value
+AccessControlAllowOrigin: "http://127.0.0.1:8080"
+# optional list of proxy ip addresses or cidr ranges whose X-Forwarded-For header
+# is trusted for the client ip detection of the webserver, e.g. of a reverse proxy
+#TrustedProxies:
+#  - 127.0.0.1
+#  - 10.0.0.0/8

@@ -43,8 +43,8 @@ jobs:
           cd client
           npm ci
 
-      - name: Build Go Codebase
-        run: make build
-
       - name: Build Npm Codebase
         run: make frontend
+
+      - name: Build Go Codebase
+        run: make build

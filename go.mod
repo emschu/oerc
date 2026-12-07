@@ -3,7 +3,6 @@ module github.com/emschu/oerc
 go 1.26.10
 
 require (
-	github.com/GeertJohan/go.rice v1.0.3
 	github.com/PuerkitoBio/goquery v1.13.0
 	github.com/alitto/pond v1.9.2
 	github.com/gin-contrib/gzip v1.2.9
@@ -30,7 +29,6 @@ require (
 	github.com/bytedance/sonic/loader v0.5.2 // indirect
 	github.com/cloudwego/base64x v0.1.7 // indirect
 	github.com/cpuguy83/go-md2man/v2 v2.0.7 // indirect
-	github.com/daaku/go.zipexe v1.0.2 // indirect
 	github.com/felixge/fgprof v0.9.5 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.15 // indirect
 	github.com/gin-contrib/sse v1.1.1 // indirect

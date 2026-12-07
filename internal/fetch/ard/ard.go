@@ -1,0 +1,790 @@
+// oerc, alias oer-collector
+// Copyright (C) 2021-2026 emschu[aet]mailbox.org
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public
+// License along with this program.
+// If not, see <https://www.gnu.org/licenses/>.
+package ard
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log"
+	"math"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/emschu/oerc/internal/fetch"
+	"github.com/emschu/oerc/internal/model"
+)
+
+const (
+	ardHost                   = "programm-api.ard.de"
+	ardHostWithPrefix         = "https://" + ardHost
+	ardMediathekAPIHost       = "api.ardmediathek.de"
+	ardMediathekAPITvShowPath = "https://" + ardMediathekAPIHost + "/page-gateway/widgets/ard/editorials/"
+	ardDefaultImageWidth      = "600"
+)
+
+var (
+	ardProgramPageMatcher = regexp.MustCompile(`^https:\/\/programm\-api\.ard\.de\/program\/api\/teaser\?teaserId=.+`)
+	ardMediathekMatcher   = regexp.MustCompile(`^https:\/\/www.ardmediathek\.de\/video\/.+`)
+	ardImageLinkMatcher   = regexp.MustCompile(`^https:\/\/api\.ardmediathek\.de\/image-service\/image.+`)
+	ardImageLinkMatcher2  = regexp.MustCompile(`^https:\/\/programm-api.ard.de\/images\/.+`)
+	ardTvShowCategories   = []string{
+		"a",
+		"b",
+		"c",
+		"d",
+		"e",
+		"f",
+		"g",
+		"h",
+		"i",
+		//"j", empty 26/04
+		"k",
+		"l",
+		"m",
+		"n",
+		"o",
+		"p",
+		"q",
+		"r",
+		"s",
+		"t",
+		"u",
+		"v",
+		"w",
+		//"x", empty 26/04
+		"y",
+		"z",
+		"#",
+	}
+)
+
+// ARDParser struct of ard parser code
+type ARDParser struct {
+	fetch.ParserInterface
+	fetch.Parser
+}
+
+// Base exposes the parser state shared with the fetch pipeline.
+func (a *ARDParser) Base() *fetch.Parser { return &a.Parser }
+
+// method to process a single day of a single channel
+func (a *ARDParser) HandleDay(ctx context.Context, channel model.Channel, day time.Time) {
+	db := a.DB
+	flattenedProgramItems, err := a.fetchProgramItemsOfDay(ctx, channel, day)
+	if err != nil {
+		return
+	}
+
+	var programEntryList = &[]model.ProgramEntry{}
+	// fill program entry list
+	for _, item := range flattenedProgramItems {
+		programEntry := model.ProgramEntry{}
+
+		eid := strings.TrimSpace(item.ID)
+		programEntry.Hash = model.BuildHash([]string{
+			eid,
+			item.NumericID,
+			fmt.Sprintf("%d", int(channel.ID)),
+			fmt.Sprintf("%d", int(a.ChannelFamily.ID)),
+			"program-entry",
+		})
+
+		programEntry.TechnicalID = eid
+
+		// if there already is a program entry with this technical_id, use the original record
+		entry := model.ProgramEntry{}
+		db.Model(&entry).Where("hash = ?", programEntry.Hash).Where("channel_id = ?", channel.ID).Preload("ImageLinks").Find(&entry)
+		if entry.ID != 0 {
+			if a.Fetcher.Store.IsRecentlyUpdated(&entry) {
+				a.Fetcher.Run.IncrSkippedPE()
+				continue
+			}
+			programEntry = entry
+		}
+		// else create a new record
+
+		var entryTitle = model.TrimAndSanitizeString(item.CoreTitle)
+		if item.CoreSubline != "" {
+			entryTitle += " - " + model.TrimAndSanitizeString(item.CoreSubline)
+		}
+		programEntry.Title = entryTitle
+		programEntry.Description = model.TrimAndSanitizeString(item.Synopsis)
+
+		var startDate, endDate = item.BroadcastedOn, item.BroadcastEnd
+		// atm it is not clear which information "BeginNet" contains - sometimes it seems to be the real broadcasting _end_ time.
+		//if !item.BeginNet.IsZero() {
+		//	startDate = item.BeginNet
+		//}
+		if startDate.IsZero() || endDate.IsZero() || startDate.After(endDate) {
+			a.logError(ctx, fmt.Sprintf("Invalid start date '%s' or end date '%s' for program entry with hash '%s'", startDate, endDate, programEntry.Hash))
+			a.Fetcher.Run.IncrSkippedPE()
+			continue
+		}
+
+		programEntry.StartDateTime = &startDate
+		programEntry.EndDateTime = &endDate
+		programEntry.DurationMinutes = int16(programEntry.EndDateTime.Sub(*programEntry.StartDateTime).Minutes())
+
+		programEntry.URL = model.TrimAndSanitizeString(item.Links.Self.Href)
+		if programEntry.URL != "" && !ardProgramPageMatcher.Match([]byte(programEntry.URL)) {
+			a.logError(ctx, fmt.Sprintf("Invalid url '%s' for program entry with hash '%s'. Skipping.", programEntry.URL, programEntry.Hash))
+			a.Fetcher.Run.IncrSkippedPE()
+			continue
+		}
+		var details, err = getArdAPIResponse[ardAPIProgramItemDetail](a, ctx, programEntry.URL)
+		if err != nil {
+			a.logError(ctx, fmt.Sprintf("error in call to ard API URL '%s': %v", programEntry.URL, err))
+			continue
+		}
+
+		programEntry.Homepage = model.TrimAndSanitizeString(details.Video.WebURL)
+		if programEntry.Homepage != "" && !ardMediathekMatcher.Match([]byte(programEntry.Homepage)) {
+			a.logError(ctx, fmt.Sprintf("Invalid mediathek page '%s' for program entry with hash '%s'. Skipping.", programEntry.Homepage, programEntry.Hash))
+			a.Fetcher.Run.IncrSkippedPE()
+			continue
+		}
+
+		// link channel and channel family
+		programEntry.ChannelID = channel.ID
+		programEntry.ChannelFamilyID = a.ChannelFamily.ID
+
+		tag := model.TrimAndSanitizeString(details.Grouping.Title)
+		programEntry.ConsiderTagExists(&tag)
+
+		// image links
+		imageURL := details.Video.ImageURL
+		if imageURL != "" && len(imageURL) > 5 {
+			programEntry.ConsiderImageLinkExists(imageURL)
+		} else {
+			x169Image := details.Images.Aspect16X9.Src
+			x11Image := details.Images.Aspect1X1.Src
+			x167Image := details.Images.Aspect16X7.Src
+			if x169Image != "" && len(x169Image) > 5 {
+				programEntry.ConsiderImageLinkExists(strings.Replace(x169Image, "{width}", ardDefaultImageWidth, 1))
+			} else if x11Image != "" && len(x11Image) > 5 {
+				programEntry.ConsiderImageLinkExists(strings.Replace(x11Image, "{width}", ardDefaultImageWidth, 1))
+			} else if x167Image != "" && len(x167Image) > 5 {
+				programEntry.ConsiderImageLinkExists(strings.Replace(x167Image, "{width}", ardDefaultImageWidth, 1))
+			}
+		}
+
+		if len(programEntry.ImageLinks) > 0 {
+			programEntry.ImageLinks = filterValidArdImageLinks(a, ctx, programEntry.ImageLinks)
+		}
+
+		a.saveProgramEntry(ctx, &programEntry)
+
+		*programEntryList = append(*programEntryList, programEntry)
+	}
+
+	if a.Fetcher.Config.Debug && len(*programEntryList) > 0 {
+		log.Printf("ard channel program list has %d entries\n", len(*programEntryList))
+	}
+}
+
+func (a *ARDParser) fetchProgramItemsOfDay(ctx context.Context, channel model.Channel, day time.Time) ([]ardAPIChannelProgramItem, error) {
+	formattedDate := day.Format("2006-01-02")
+	// the following line generated the URL we fetch the program entries of a single channel of a single day
+	url := fmt.Sprintf("%s/program/api/program?day=%s", ardHostWithPrefix, formattedDate)
+
+	response, err := getArdAPIResponse[ardDailyProgramOfChannelResponse](a, ctx, url)
+	if err != nil {
+		a.logError(ctx, fmt.Sprintf("error in call to ard url '%s': %v", url, err))
+		return nil, err
+	}
+	var flattenedProgramItems []ardAPIChannelProgramItem
+	for _, singleChannel := range response.Channels {
+		for _, slot := range singleChannel.TimeSlots {
+			for _, item := range slot {
+				// filter for items of the channel we are interested in
+				if item.Channel.MainChannelID == channel.TechnicalID {
+					flattenedProgramItems = append(flattenedProgramItems, item)
+				}
+			}
+		}
+	}
+	if a.Fetcher.Config.Debug {
+		log.Printf("Received response from url '%s': %v", url, response)
+	}
+	return flattenedProgramItems, nil
+}
+
+func getArdAPIResponse[T any](a *ARDParser, ctx context.Context, url string) (*T, error) {
+	headers := map[string]string{}
+	resp, err := a.Fetcher.DoGetRequest(ctx, url, headers, 3)
+	if err != nil {
+		errMsg := fmt.Sprintf("Problem fetching URL '%s' with error '%v'", url, err)
+		a.logError(ctx, errMsg)
+		log.Println(errMsg)
+		return nil, err
+	}
+	if resp == nil {
+		// doGetRequest can return (nil, nil) after exhausted retries with an empty body
+		errMsg := fmt.Sprintf("No response received for URL '%s'", url)
+		a.logError(ctx, errMsg)
+		log.Println(errMsg)
+		return nil, fmt.Errorf("no response received for url '%s'", url)
+	}
+	var response T
+	jsonErr := json.Unmarshal([]byte(*resp), &response)
+	if jsonErr != nil {
+		errMsg := fmt.Sprintf("Invalid json format in ard api response. url: '%s'", url)
+		a.logError(ctx, errMsg)
+		log.Println(errMsg)
+		return nil, jsonErr
+	}
+	return &response, nil
+}
+
+func getArdAPIResponseForTvShows[T any](a *ARDParser, ctx context.Context, url string) (*T, error) {
+	headers := map[string]string{
+		"Host": ardMediathekAPIHost,
+	}
+	resp, err := a.Fetcher.DoGetRequest(ctx, url, headers, 3)
+	if err != nil {
+		errMsg := fmt.Sprintf("Problem fetching URL '%s' with error '%v'", url, err)
+		a.logError(ctx, errMsg)
+		log.Println(errMsg)
+		return nil, err
+	}
+	if resp == nil {
+		// doGetRequest can return (nil, nil) after exhausted retries with an empty body
+		errMsg := fmt.Sprintf("No response received for URL '%s'", url)
+		a.logError(ctx, errMsg)
+		log.Println(errMsg)
+		return nil, fmt.Errorf("no response received for url '%s'", url)
+	}
+	var response T
+	jsonErr := json.Unmarshal([]byte(*resp), &response)
+	if jsonErr != nil {
+		errMsg := fmt.Sprintf("Invalid json format in ard api response. url: '%s'", url)
+		a.logError(ctx, errMsg)
+		log.Println(errMsg)
+		return nil, jsonErr
+	}
+	return &response, nil
+}
+
+// ardPageCount calculates the number of pages needed for the given amount of elements,
+// integer division before the ceiling would undercount the last partial page
+func ardPageCount(totalElements int, pageSize int) int {
+	if pageSize <= 0 || totalElements <= 0 {
+		return 0
+	}
+	return int(math.Ceil(float64(totalElements) / float64(pageSize)))
+}
+
+// filterValidArdImageLinks removes image links that do not match the known ard image url patterns
+func filterValidArdImageLinks(a *ARDParser, ctx context.Context, imageLinks []model.ImageLink) []model.ImageLink {
+	validImageLinks := make([]model.ImageLink, 0, len(imageLinks))
+	for _, img := range imageLinks {
+		if !ardImageLinkMatcher.MatchString(img.URL) && !ardImageLinkMatcher2.MatchString(img.URL) {
+			continue
+		}
+		validImageLinks = append(validImageLinks, img)
+	}
+	return validImageLinks
+}
+
+// method to fetch all tv show data
+func (a *ARDParser) FetchTVShows(ctx context.Context) {
+	if !a.Fetcher.Config.EnableTVShowCollection || a.Fetcher.IsRecentlyFetched() {
+		a.LogRecentFetch("Skip update of ard tv shows")
+		return
+	}
+
+	// build set of urls to fetch tv shows from
+	var tvShowURLs = make([]string, 0)
+	for _, category := range ardTvShowCategories {
+		categoryString := strings.TrimSuffix(base64.StdEncoding.EncodeToString([]byte("Das Erste."+category)), "=")
+		tvShowURLs = append(tvShowURLs, fmt.Sprintf("%s%s", ardMediathekAPITvShowPath, categoryString))
+	}
+	for _, apiURL := range tvShowURLs {
+		// fetch sizes first
+		response, err := getArdAPIResponseForTvShows[ardAPITvShowResponse](a, ctx, fmt.Sprintf("%s?pageSize=5", apiURL))
+		if err != nil || response == nil {
+			a.logError(ctx, fmt.Sprintf("Problem fetching URL for tv show:'%s'", apiURL))
+			continue
+		}
+		var pageSizeLimit = 200
+		var totalElementsOfCategory = response.Pagination.TotalElements
+		var pageCount = ardPageCount(totalElementsOfCategory, pageSizeLimit)
+
+		for page := range pageCount {
+			singlePageURL := fmt.Sprintf("%s?pageSize=%d&pageNumber=%d", apiURL, pageSizeLimit, page)
+			response, err = getArdAPIResponseForTvShows[ardAPITvShowResponse](a, ctx, singlePageURL)
+			if err != nil || response == nil {
+				a.logError(ctx, fmt.Sprintf("Problem fetching URL for tv show:'%s'", singlePageURL))
+				continue
+			}
+			for _, teaser := range response.Teasers {
+				var hash = model.BuildHash([]string{
+					fmt.Sprintf("%d", int(a.ChannelFamily.ID)),
+					model.TrimAndSanitizeString(teaser.LongTitle),
+					model.TrimAndSanitizeString(teaser.ID),
+					"tv-show",
+				})
+				url := teaser.Links.Self.Href
+				var tvShow = &model.TvShow{
+					ManagedRecord: model.ManagedRecord{
+						Title:           model.TrimAndSanitizeString(teaser.LongTitle),
+						URL:             url,
+						Hash:            hash,
+						Homepage:        url,
+						TechnicalID:     teaser.ID,
+						ChannelFamily:   a.ChannelFamily,
+						ChannelFamilyID: a.ChannelFamily.ID,
+					},
+				}
+
+				show := model.TvShow{}
+				a.DB.Model(&model.TvShow{}).Where("hash = ?", hash).Find(&show)
+				if show.ID != 0 {
+					tvShow.ID = show.ID
+				}
+				a.saveTvShow(ctx, tvShow)
+			}
+		}
+	}
+}
+
+// method which is called after the program entries and tv shows are fetched
+func (a *ARDParser) PostProcess(ctx context.Context) {}
+
+// PreProcess implementation
+func (a *ARDParser) PreProcess(ctx context.Context) bool {
+	a.ParallelWorkersCount = 10
+	return true
+}
+
+func (a *ARDParser) IsDateValidToFetch(day *time.Time) (bool, error) {
+	if day == nil {
+		return false, fmt.Errorf("invalid day")
+	}
+	if a.IsMoreThanXDaysInFuture(day, 8) { // = six weeks in future + today
+		return false, fmt.Errorf("maximum for days in future for ARD is 8")
+	}
+	if a.IsMoreThanXDaysInPast(day, 8) {
+		return false, fmt.Errorf("maximum for days in past for ARD is 8")
+	}
+	return true, nil
+}
+
+type ardDailyProgramOfChannelResponse struct {
+	Links struct {
+		Self struct {
+			Type  string `json:"type"`
+			Title string `json:"title"`
+			Href  string `json:"href"`
+		} `json:"self"`
+	} `json:"links"`
+	Channels      []ardAPIChannel `json:"channels"`
+	TrackingPiano struct {
+		PageTitle         string `json:"page_title"`
+		PageInstitutionID string `json:"page_institution_id"`
+		PageInstitution   string `json:"page_institution"`
+		PageID            string `json:"page_id"`
+		PageChapter2      string `json:"page_chapter2"`
+		PageChapter1      string `json:"page_chapter1"`
+	} `json:"trackingPiano"`
+	TimeSlots []struct {
+		Title       string    `json:"title"`
+		HeightUnits int       `json:"heightUnits"`
+		EndDate     string    `json:"endDate"`
+		StartDate   time.Time `json:"startDate"`
+	} `json:"timeSlots"`
+	CreationDate time.Time `json:"creationDate"`
+}
+
+type ardAPIChannel struct {
+	ID            string `json:"id"`
+	TrackingPiano struct {
+		WidgetType  string `json:"widget_type"`
+		WidgetTitle string `json:"widget_title"`
+		WidgetID    string `json:"widget_id"`
+	} `json:"trackingPiano"`
+	TimeSlots          [][]ardAPIChannelProgramItem `json:"timeSlots"`
+	PublicationService struct {
+		Name    string `json:"name"`
+		Partner string `json:"partner"`
+	} `json:"publicationService"`
+	Crid             string `json:"crid"`
+	LocalChannelList []struct {
+		ID           string `json:"id"`
+		Name         string `json:"name"`
+		Crid         string `json:"crid"`
+		LocalDefault bool   `json:"localDefault,omitempty"`
+	} `json:"localChannelList,omitempty"`
+}
+
+type ardAPIChannelProgramItem struct {
+	ID    string `json:"id"`
+	Links struct {
+		Self struct {
+			Type  string `json:"type"`
+			Title string `json:"title"`
+			Href  string `json:"href"`
+		} `json:"self"`
+		Target struct {
+			Type    string `json:"type"`
+			Title   string `json:"title"`
+			URLID   string `json:"urlId"`
+			Partner string `json:"partner"`
+		} `json:"target"`
+	} `json:"links"`
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Duration int    `json:"duration"`
+	Images   struct {
+		Aspect16X9 struct {
+			Title        string  `json:"title"`
+			Text         *string `json:"text"`
+			Alt          *string `json:"alt"`
+			Src          string  `json:"src"`
+			ProducerName string  `json:"producerName"`
+		} `json:"aspect16x9"`
+	} `json:"images"`
+	Channel struct {
+		ID            string `json:"id"`
+		Name          string `json:"name"`
+		MainChannelID string `json:"main_channel_id"`
+		LocalDefault  bool   `json:"localDefault,omitempty"`
+	} `json:"channel"`
+	TrackingPiano struct {
+		WidgetSection       string `json:"widget_section"`
+		TeaserTitle         string `json:"teaser_title"`
+		TeaserRecommended   bool   `json:"teaser_recommended"`
+		TeaserInstitutionID string `json:"teaser_institution_id"`
+		TeaserInstitution   string `json:"teaser_institution"`
+		TeaserID            string `json:"teaser_id"`
+		TeaserContentType   string `json:"teaser_content_type"`
+		TeaserRegion        string `json:"teaser_region,omitempty"`
+	} `json:"trackingPiano"`
+	CreationDate          time.Time `json:"creationDate"`
+	HeightUnits           int       `json:"heightUnits"`
+	BeginNet              time.Time `json:"beginNet"`
+	BinaryFeatures        []string  `json:"binaryFeatures,omitempty"`
+	MaturityContentRating string    `json:"maturityContentRating,omitempty"`
+	BroadcastEnd          time.Time `json:"broadcastEnd"`
+	BroadcastedOn         time.Time `json:"broadcastedOn"`
+	CoreSubline           string    `json:"coreSubline"`
+	CoreTitle             string    `json:"coreTitle"`
+	LastMod               time.Time `json:"lastMod"`
+	NumericID             string    `json:"numericId"`
+	Subline               string    `json:"subline,omitempty"`
+	Synopsis              string    `json:"synopsis,omitempty"`
+	Live                  bool      `json:"live,omitempty"`
+	BlockDuration         int       `json:"blockDuration,omitempty"`
+	TrackingSplit         int       `json:"trackingSplit,omitempty"`
+	Split                 bool      `json:"split,omitempty"`
+	SplitPart             int       `json:"splitPart,omitempty"`
+	IsLocal               bool      `json:"isLocal,omitempty"`
+	FollowUps             []struct {
+		ID    string `json:"id"`
+		Links struct {
+			Self struct {
+				Type  string `json:"type"`
+				Title string `json:"title"`
+				Href  string `json:"href"`
+			} `json:"self"`
+			Target struct {
+				Type    string `json:"type"`
+				Title   string `json:"title"`
+				URLID   string `json:"urlId"`
+				Partner string `json:"partner"`
+			} `json:"target"`
+		} `json:"links"`
+		Type     string `json:"type"`
+		Title    string `json:"title"`
+		Duration int    `json:"duration"`
+		Images   struct {
+			Aspect16X9 struct {
+				Title        string  `json:"title"`
+				Text         *string `json:"text"`
+				Alt          string  `json:"alt"`
+				Src          string  `json:"src"`
+				ProducerName string  `json:"producerName"`
+			} `json:"aspect16x9"`
+		} `json:"images"`
+		Channel struct {
+			ID            string `json:"id"`
+			Name          string `json:"name"`
+			MainChannelID string `json:"main_channel_id"`
+		} `json:"channel"`
+		TrackingPiano struct {
+			WidgetSection       string `json:"widget_section"`
+			TeaserTitle         string `json:"teaser_title"`
+			TeaserRecommended   bool   `json:"teaser_recommended"`
+			TeaserInstitutionID string `json:"teaser_institution_id"`
+			TeaserInstitution   string `json:"teaser_institution"`
+			TeaserID            string `json:"teaser_id"`
+			TeaserContentType   string `json:"teaser_content_type"`
+		} `json:"trackingPiano"`
+		CreationDate          time.Time `json:"creationDate"`
+		HeightUnits           int       `json:"heightUnits"`
+		BeginNet              time.Time `json:"beginNet"`
+		BroadcastEnd          time.Time `json:"broadcastEnd"`
+		BroadcastedOn         time.Time `json:"broadcastedOn"`
+		CoreSubline           string    `json:"coreSubline"`
+		CoreTitle             string    `json:"coreTitle"`
+		LastMod               time.Time `json:"lastMod"`
+		NumericID             string    `json:"numericId"`
+		Subline               string    `json:"subline"`
+		Synopsis              string    `json:"synopsis"`
+		BinaryFeatures        []string  `json:"binaryFeatures,omitempty"`
+		MaturityContentRating string    `json:"maturityContentRating,omitempty"`
+	} `json:"followUps,omitempty"`
+	GroupDuration int `json:"groupDuration,omitempty"`
+}
+
+type ardAPIProgramItemDetail struct {
+	ID    string `json:"id"`
+	Links struct {
+		Self struct {
+			Type  string `json:"type"`
+			Title string `json:"title"`
+			Href  string `json:"href"`
+		} `json:"self"`
+		Target struct {
+			Type    string `json:"type"`
+			Title   string `json:"title"`
+			URLID   string `json:"urlId"`
+			Partner string `json:"partner"`
+		} `json:"target"`
+	} `json:"links"`
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Duration int    `json:"duration"`
+	Channel  struct {
+		ID            string `json:"id"`
+		Name          string `json:"name"`
+		Crid          string `json:"crid"`
+		MainChannelID string `json:"main_channel_id"`
+	} `json:"channel"`
+	TrackingPiano struct {
+		WidgetSection       string `json:"widget_section"`
+		TeaserTitle         string `json:"teaser_title"`
+		TeaserRecommended   bool   `json:"teaser_recommended"`
+		TeaserInstitutionID string `json:"teaser_institution_id"`
+		TeaserInstitution   string `json:"teaser_institution"`
+		TeaserID            string `json:"teaser_id"`
+		TeaserContentType   string `json:"teaser_content_type"`
+	} `json:"trackingPiano"`
+	CreationDate time.Time `json:"creationDate"`
+	Synopsis     string    `json:"synopsis"`
+	Subline      string    `json:"subline"`
+	NumericID    string    `json:"numericId"`
+	Images       struct {
+		Aspect16X9 struct {
+			Title        string `json:"title"`
+			Text         string `json:"text"`
+			Alt          string `json:"alt"`
+			Src          string `json:"src"`
+			ProducerName string `json:"producerName"`
+		} `json:"aspect16x9"`
+		Aspect16X7 struct {
+			Title        string `json:"title"`
+			Text         string `json:"text"`
+			Alt          string `json:"alt"`
+			Src          string `json:"src"`
+			ProducerName string `json:"producerName"`
+		} `json:"aspect16x7"`
+		Aspect1X1 struct {
+			Title        string `json:"title"`
+			Text         string `json:"text"`
+			Alt          string `json:"alt"`
+			Src          string `json:"src"`
+			ProducerName string `json:"producerName"`
+		} `json:"aspect1x1"`
+	} `json:"images"`
+	HeightUnits int `json:"heightUnits"`
+	Grouping    struct {
+		Title string `json:"title"`
+		URL   string `json:"url"`
+	} `json:"grouping"`
+	CoreTitle      string    `json:"coreTitle"`
+	BroadcastedOn  time.Time `json:"broadcastedOn"`
+	BroadcastEnd   time.Time `json:"broadcastEnd"`
+	BinaryFeatures []string  `json:"binaryFeatures"`
+	BeginNet       time.Time `json:"beginNet"`
+	CoreSubline    string    `json:"coreSubline"`
+	LastMod        time.Time `json:"lastMod"`
+	Video          struct {
+		AvailableFrom time.Time `json:"availableFrom"`
+		AvailableTo   time.Time `json:"availableTo"`
+		BroadcastedOn time.Time `json:"broadcastedOn"`
+		CoreAssetType string    `json:"coreAssetType"`
+		CreatedAt     time.Time `json:"createdAt"`
+		CreatedBy     any       `json:"createdBy"`
+		CreationBrid  any       `json:"creationBrid"`
+		Duration      int       `json:"duration"`
+		EpisodeNumber any       `json:"episodeNumber"`
+		ExternalMedia []struct {
+			MediaType string `json:"mediaType"`
+			Ratio     string `json:"ratio"`
+			Type      string `json:"type"`
+			URL       string `json:"url"`
+			Versions  []struct {
+				Ratio string `json:"ratio"`
+				URL   string `json:"url"`
+			} `json:"versions"`
+		} `json:"externalMedia"`
+		Extras []struct {
+			Index any    `json:"index"`
+			Text  string `json:"text"`
+			Type  string `json:"type"`
+		} `json:"extras"`
+		Fsk             string    `json:"fsk"`
+		GroupingID      string    `json:"groupingId"`
+		GroupingTitle   string    `json:"groupingTitle"`
+		GroupingWebURL  string    `json:"groupingWebUrl"`
+		ID              string    `json:"id"`
+		ImageCredit     string    `json:"imageCredit"`
+		ImageURL        string    `json:"imageUrl"`
+		IsTrailer       bool      `json:"isTrailer"`
+		SeasonNumber    any       `json:"seasonNumber"`
+		SingleReport    bool      `json:"singleReport"`
+		Source          string    `json:"source"`
+		SourceID        string    `json:"sourceId"`
+		SourceUpdatedAt time.Time `json:"sourceUpdatedAt"`
+		TagIDs          []any     `json:"tagIds"`
+		Text            struct {
+			Short string `json:"short"`
+		} `json:"text"`
+		Title     string    `json:"title"`
+		UpdatedAt time.Time `json:"updatedAt"`
+		UpdatedBy any       `json:"updatedBy"`
+		WebURL    string    `json:"webUrl"`
+	} `json:"video"`
+}
+
+type ardAPITvShowResponse struct {
+	CompilationType string `json:"compilationType"`
+	IsChildContent  bool   `json:"isChildContent"`
+	Pagination      struct {
+		PageNumber    int `json:"pageNumber"`
+		PageSize      int `json:"pageSize"`
+		TotalElements int `json:"totalElements"`
+	} `json:"pagination"`
+	Personalized bool `json:"personalized"`
+	Teasers      []struct {
+		AvailableSeasons []string `json:"availableSeasons"`
+		BinaryFeatures   []string `json:"binaryFeatures"`
+		CoreAssetType    string   `json:"coreAssetType"`
+		ID               string   `json:"id"`
+		Images           struct {
+			Aspect16X9 struct {
+				Alt          string `json:"alt"`
+				ProducerName string `json:"producerName"`
+				Src          string `json:"src"`
+				Title        string `json:"title"`
+			} `json:"aspect16x9"`
+			Aspect16X7 struct {
+				Alt          string `json:"alt"`
+				ProducerName string `json:"producerName"`
+				Src          string `json:"src"`
+				Title        string `json:"title"`
+			} `json:"aspect16x7"`
+			Aspect1X1 struct {
+				Alt          string `json:"alt"`
+				ProducerName string `json:"producerName"`
+				Src          string `json:"src"`
+				Title        string `json:"title"`
+			} `json:"aspect1x1"`
+			Aspect3X4 struct {
+				Alt          string `json:"alt"`
+				ProducerName string `json:"producerName"`
+				Src          string `json:"src"`
+				Title        string `json:"title"`
+			} `json:"aspect3x4"`
+		} `json:"images"`
+		IsChildContent     bool   `json:"isChildContent"`
+		IsFamilyFriendly   bool   `json:"isFamilyFriendly"`
+		LongTitle          string `json:"longTitle"`
+		MediumTitle        string `json:"mediumTitle"`
+		Personalized       bool   `json:"personalized"`
+		PublicationService struct {
+			Name string `json:"name"`
+			Logo struct {
+				Title        string `json:"title"`
+				Alt          string `json:"alt"`
+				ProducerName string `json:"producerName"`
+				Src          string `json:"src"`
+				AspectRatio  string `json:"aspectRatio"`
+			} `json:"logo"`
+			PublisherType string `json:"publisherType"`
+			Partner       string `json:"partner"`
+			ID            string `json:"id"`
+			CoreID        string `json:"coreId"`
+		} `json:"publicationService"`
+		Links struct {
+			Self struct {
+				ID      string `json:"id"`
+				URLID   string `json:"urlId"`
+				Title   string `json:"title"`
+				Href    string `json:"href"`
+				Type    string `json:"type"`
+				Partner string `json:"partner"`
+			} `json:"self"`
+			Target struct {
+				ID      string `json:"id"`
+				URLID   string `json:"urlId"`
+				Title   string `json:"title"`
+				Href    string `json:"href"`
+				Type    string `json:"type"`
+				Partner string `json:"partner"`
+			} `json:"target"`
+		} `json:"links"`
+		ShortTitle    string `json:"shortTitle"`
+		TitleVisible  bool   `json:"titleVisible"`
+		TrackingPiano struct {
+			TeaserContentType   string `json:"teaser_content_type"`
+			TeaserID            string `json:"teaser_id"`
+			TeaserInstitution   string `json:"teaser_institution"`
+			TeaserInstitutionID string `json:"teaser_institution_id"`
+			TeaserTitle         string `json:"teaser_title"`
+		} `json:"trackingPiano"`
+		Type string `json:"type"`
+	} `json:"teasers"`
+	UserVisibility string `json:"userVisibility"`
+	AZContent      bool   `json:"aZContent"`
+	ID             string `json:"id"`
+	Links          struct {
+		Self struct {
+			ID      string `json:"id"`
+			URLID   string `json:"urlId"`
+			Title   string `json:"title"`
+			Href    string `json:"href"`
+			Type    string `json:"type"`
+			Partner string `json:"partner"`
+		} `json:"self"`
+	} `json:"links"`
+	Size          string `json:"size"`
+	Swipeable     bool   `json:"swipeable"`
+	Title         string `json:"title"`
+	TitleVisible  bool   `json:"titleVisible"`
+	TrackingPiano struct {
+		TeaserRecommended bool   `json:"teaser_recommended"`
+		WidgetID          string `json:"widget_id"`
+		WidgetTitle       string `json:"widget_title"`
+		WidgetTyp         string `json:"widget_typ"`
+	} `json:"trackingPiano"`
+	Type string `json:"type"`
+}
