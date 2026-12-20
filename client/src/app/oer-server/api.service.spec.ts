@@ -16,18 +16,53 @@
  * License along with this program.
  * If not, see <https://www.gnu.org/licenses/>.
  */
-import { TestBed, inject } from '@angular/core/testing';
+import {TestBed} from '@angular/core/testing';
+import {HttpClientTestingModule, HttpTestingController} from '@angular/common/http/testing';
 
-import { ApiService } from './api.service';
+import {ApiService} from './api.service';
 
 describe('ApiService', () => {
+  let service: ApiService;
+  let httpMock: HttpTestingController;
+
   beforeEach(() => {
     TestBed.configureTestingModule({
+      imports: [HttpClientTestingModule],
       providers: [ApiService]
     });
+    service = TestBed.inject(ApiService);
+    httpMock = TestBed.inject(HttpTestingController);
+
+    // Flush the requests issued by the service constructor.
+    httpMock.expectOne(req => req.url.endsWith('/ping')).flush({data: 'Pong'});
+    httpMock.expectOne(req => req.url.endsWith('/channels')).flush({data: [], size: 0});
+    httpMock.expectOne(req => req.url.endsWith('/status')).flush({});
+    httpMock.expectOne(req => req.url.endsWith('/tv-shows')).flush([]);
   });
 
-  it('should be created', inject([ApiService], (service: ApiService) => {
+  afterEach(() => httpMock.verify());
+
+  it('should be created', () => {
     expect(service).toBeTruthy();
-  }));
+  });
+
+  it('should send the time range with a search request', () => {
+    service.search('news', '2026-12-01T00:00:00.000Z', '2026-12-05T00:00:00.000Z').subscribe();
+
+    const request = httpMock.expectOne(req => req.url.endsWith('/search'));
+    expect(request.request.params.get('query')).toBe('news');
+    expect(request.request.params.get('from')).toBe('2026-12-01T00:00:00.000Z');
+    expect(request.request.params.get('to')).toBe('2026-12-05T00:00:00.000Z');
+    request.flush([]);
+  });
+
+  it('should omit the time range when none was selected', () => {
+    service.search('news').subscribe();
+
+    const request = httpMock.expectOne(req => req.url.endsWith('/search'));
+    expect(request.request.params.get('query')).toBe('news');
+    expect(request.request.params.has('from')).toBeFalse();
+    expect(request.request.params.has('to')).toBeFalse();
+    request.flush([]);
+  });
 });

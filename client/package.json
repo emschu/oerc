@@ -1,6 +1,6 @@
 {
   "name": "oerc-client",
-  "version": "0.28.0",
+  "version": "0.27.0",
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
@@ -11,28 +11,28 @@
   },
   "private": true,
   "dependencies": {
-    "@angular/cdk": "^22.3.0",
-    "@angular/common": "^22.3.0",
-    "@angular/core": "^22.3.0",
-    "@angular/forms": "^22.3.0",
-    "@angular/platform-browser": "^22.3.0",
-    "@angular/platform-browser-dynamic": "^22.3.0",
-    "@angular/router": "^22.3.0",
+    "@angular/cdk": "^22.3.4",
+    "@angular/common": "^22.3.4",
+    "@angular/core": "^22.3.4",
+    "@angular/forms": "^22.3.4",
+    "@angular/platform-browser": "^22.3.4",
+    "@angular/platform-browser-dynamic": "^22.3.4",
+    "@angular/router": "^22.3.4",
     "dayjs": "^1.11.23",
     "flatpickr": "^4.6.13",
     "rxjs": "^7.5.0",
     "spectre.css": "^0.5.9",
     "vis-data": "^8.0.6",
-    "vis-timeline": "^8.5.6",
-    "zone.js": "~0.16.3"
+    "vis-timeline": "^8.6.2",
+    "zone.js": "~0.16.4"
   },
   "devDependencies": {
-    "@angular-devkit/build-angular": "^22.3.0",
-    "@angular/cli": "^22.3.0",
-    "@angular/compiler-cli": "^22.3.0",
+    "@angular/build": "^22.3.2",
+    "@angular/cli": "^22.3.2",
+    "@angular/compiler-cli": "^22.3.4",
     "@types/jasmine": "^6.0.0",
     "@types/node": "^26.6.6",
-    "eslint": "^10.0.1",
+    "eslint": "^10.17.0",
     "jasmine-core": "^6.0.1",
     "karma": "^6.3.19",
     "karma-chrome-launcher": "~3.2.0",
@@ -40,5 +40,11 @@
     "karma-jasmine": "^5.1.0",
     "karma-jasmine-html-reporter": "^2.3.0",
     "typescript": "~6.0.3"
+  },
+  "allowScripts": {
+    "@parcel/watcher@2.6.0": true,
+    "esbuild@0.28.2": true,
+    "lmdb@3.5.9": true,
+    "msgpackr-extract@3.0.7": true
   }
 }

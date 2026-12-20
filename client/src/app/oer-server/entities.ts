@@ -22,12 +22,14 @@ export interface StatusResponse {
   program_entry_count: number;
   tv_show_count: number;
   image_links_count: number;
-  version: number;
-  server_date_time: number;
-  data_start_time: number;
-  data_end_time: number;
-  tv_channels: Channel[];
-  tv_channel_families: ChannelFamily[];
+  log_count: number;
+  recommendation_count: number;
+  version: string;
+  server_date_time: string;
+  data_start_time: string;
+  data_end_time: string;
+  tv_channels: Channel[] | null;
+  tv_channel_families: ChannelFamily[] | null;
 }
 
 export interface ChannelResponse {
@@ -56,7 +58,18 @@ export interface LogEntry {
   id: number;
   created_at: string;
   updated_at: string;
+  level: string;
+  component: string;
+  source: string;
+  fetch_run_id: string;
   message: string;
+}
+
+export interface LogFilters {
+  level?: string;
+  component?: string;
+  source?: string;
+  fetch_run_id?: string;
 }
 
 export interface Recommendation {

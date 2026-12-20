@@ -22,6 +22,7 @@ import {EMPTY, Observable, Subscription} from 'rxjs';
 import {
   Channel,
   ChannelResponse,
+  LogFilters,
   LogEntryResponse,
   Pong,
   ProgramEntry,
@@ -160,8 +161,22 @@ export class ApiService {
     return this.get<ProgramEntry>(url);
   }
 
-  public logEntries(page: number): Observable<LogEntryResponse> {
-    const url = `${this.apiEndpoint}/log?page=${page}`;
+  public logEntries(page: number, filters: LogFilters = {}): Observable<LogEntryResponse> {
+    const params = new URLSearchParams();
+    params.set('page', String(page));
+    if (filters.level) {
+      params.set('level', filters.level);
+    }
+    if (filters.component) {
+      params.set('component', filters.component);
+    }
+    if (filters.source) {
+      params.set('source', filters.source);
+    }
+    if (filters.fetch_run_id) {
+      params.set('fetch_run_id', filters.fetch_run_id);
+    }
+    const url = `${this.apiEndpoint}/log?${params.toString()}`;
     return this.get<LogEntryResponse>(url);
   }
 
@@ -235,9 +250,16 @@ export class ApiService {
     });
   }
 
-  search(searchKey: string): Observable<ProgramEntry[]> {
+  search(searchKey: string, from?: string | null, to?: string | null): Observable<ProgramEntry[]> {
     this._isLoadingSubject.set(true);
-    return this.get<ProgramEntry[]>(this.apiEndpoint + '/search?query=' + encodeURIComponent(searchKey));
+    const params: { [key: string]: string } = {query: searchKey};
+    // Only send the boundaries if a complete range was selected. Omitting both lets
+    // the server apply its default search range.
+    if (from && to) {
+      params.from = from;
+      params.to = to;
+    }
+    return this.get<ProgramEntry[]>(this.apiEndpoint + '/search', {params});
   }
 
   updateStatus(): void {

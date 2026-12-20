@@ -1,40 +1,139 @@
 <!--
-~ oerc, alias oer-collector
-~ Copyright (C) 2021-2026 emschu[aet]mailbox.org
-~
-~ This program is free software: you can redistribute it and/or modify
-~ it under the terms of the GNU Affero General Public License as
-~ published by the Free Software Foundation, either version 3 of the
-~ License, or (at your option) any later version.
-~
-~ This program is distributed in the hope that it will be useful,
-~ but WITHOUT ANY WARRANTY; without even the implied warranty of
-~ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-~ GNU Affero General Public License for more details.
-~
-~ You should have received a copy of the GNU Affero General Public
-~ License along with this program.
-~ If not, see <https://www.gnu.org/licenses/>.
--->
+ ~ oerc, alias oer-collector
+ ~ Copyright (C) 2021-2026 emschu[aet]mailbox.org
+ ~
+ ~ This program is free software: you can redistribute it and/or modify
+ ~ it under the terms of the GNU Affero General Public License as
+ ~ published by the Free Software Foundation, either version 3 of the
+ ~ License, or (at your option) any later version.
+ ~
+ ~ This program is distributed in the hope that it will be useful,
+ ~ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ ~ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ ~ GNU Affero General Public License for more details.
+ ~
+ ~ You should have received a copy of the GNU Affero General Public
+ ~ License along with this program.
+ ~ If not, see <https://www.gnu.org/licenses/>.
+ -->
+<div class="columns head-section">
+  <div class="column col-12">
+    <div class="card">
+      <div class="card-body">
+        <h3>Status</h3>
+      </div>
+    </div>
+  </div>
+</div>
 @if (currentStatus) {
-  <table class="table">
-    <tbody>
-    <tr>
-      <td><strong>Program entries</strong></td>
-      <td>{{ currentStatus.program_entry_count | number }}</td>
-      <td><strong>Image links</strong></td>
-      <td>{{ currentStatus.image_links_count | number }}</td>
-      <td><strong>TV shows</strong></td>
-      <td>{{ currentStatus.tv_show_count | number }}</td>
-      <td><strong>Data time range</strong></td>
-      @if (currentStatus !== null) {
-        <td>{{ currentStatus.data_start_time | appDate: 'date-medium' }}
-          - {{ currentStatus.data_end_time | appDate : 'full-medium' }}
-        </td>
-      } @else {
-        <td></td>
-      }
-    </tr>
-    </tbody>
-  </table>
+  <div class="columns">
+    <div class="column col-12">
+      <div class="card">
+        <div class="card-body">
+          <table class="table status-table">
+            <tbody>
+            <tr>
+              <td><strong>Version</strong></td>
+              <td>{{ currentStatus.version }}</td>
+            </tr>
+            <tr>
+              <td><strong>Server date/time</strong></td>
+              <td>{{ currentStatus.server_date_time | appDate: 'full' }}</td>
+            </tr>
+            <tr>
+              <td><strong>Data time range</strong></td>
+              <td>{{ currentStatus.data_start_time | appDate: 'full' }}
+                - {{ currentStatus.data_end_time | appDate: 'full' }}
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Channel families</strong></td>
+              <td>{{ currentStatus.channel_family_count | number }}</td>
+            </tr>
+            <tr>
+              <td><strong>Channels</strong></td>
+              <td>{{ currentStatus.channel_count | number }}</td>
+            </tr>
+            <tr>
+              <td><strong>Program entries</strong></td>
+              <td>{{ currentStatus.program_entry_count | number }}</td>
+            </tr>
+            <tr>
+              <td><strong>TV shows</strong></td>
+              <td>{{ currentStatus.tv_show_count | number }}</td>
+            </tr>
+            <tr>
+              <td><strong>Image links</strong></td>
+              <td>{{ currentStatus.image_links_count | number }}</td>
+            </tr>
+            <tr>
+              <td><strong>Log entries</strong></td>
+              <td>{{ currentStatus.log_count | number }}</td>
+            </tr>
+            <tr>
+              <td><strong>Recommendations</strong></td>
+              <td>{{ currentStatus.recommendation_count | number }}</td>
+            </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="columns">
+    <div class="column col-12">
+      <div class="card">
+        <div class="card-body">
+          <h4>Channel families</h4>
+          <table class="table status-table">
+            <thead>
+            <tr>
+              <th>Id</th>
+              <th>Title</th>
+            </tr>
+            </thead>
+            <tbody>
+            @for (channelFamily of currentStatus.tv_channel_families ?? []; track channelFamily.id) {
+              <tr>
+                <td>{{ channelFamily.id }}</td>
+                <td>{{ channelFamily.title }}</td>
+              </tr>
+            }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="columns">
+    <div class="column col-12">
+      <div class="card">
+        <div class="card-body">
+          <h4>Channels</h4>
+          <table class="table status-table">
+            <thead>
+            <tr>
+              <th>Title</th>
+              <th>Technical id</th>
+              <th>Homepage</th>
+              <th>Priority</th>
+              <th>Family id</th>
+            </tr>
+            </thead>
+            <tbody>
+            @for (channel of currentStatus.tv_channels ?? []; track channel.id) {
+              <tr>
+                <td>{{ channel.title }}</td>
+                <td>{{ channel.technical_id }}</td>
+                <td><a [href]="channel.homepage" target="_blank">{{ channel.homepage }}</a></td>
+                <td>{{ channel.priority }}</td>
+                <td>{{ channel.channel_family_id }}</td>
+              </tr>
+            }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
 }

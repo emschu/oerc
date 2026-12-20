@@ -17,7 +17,6 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 import {ChangeDetectionStrategy, Component} from '@angular/core';
-import {StatusComponent} from '../status/status.component';
 import {TimelineComponent} from '../timeline/timeline.component';
 
 @Component({
@@ -27,7 +26,6 @@ import {TimelineComponent} from '../timeline/timeline.component';
   changeDetection: ChangeDetectionStrategy.Eager,
   standalone: true,
   imports: [
-    StatusComponent,
     TimelineComponent
   ]
 })

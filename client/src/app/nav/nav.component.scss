@@ -15,6 +15,13 @@
 // You should have received a copy of the GNU Affero General Public
 // License along with this program.
 // If not, see <https://www.gnu.org/licenses/>.
+:host {
+  flex: none;
+  position: sticky;
+  top: 0;
+  z-index: 100;
+}
+
 .app-navbar {
   background-color: #d73e48;
 

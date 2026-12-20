@@ -30,7 +30,9 @@ describe('LogdashboardComponent', () => {
   beforeEach(async () => {
     apiServiceMock = {
       updateStatus: jasmine.createSpy('updateStatus'),
-      logEntries: jasmine.createSpy('logEntries').and.returnValue(of([])),
+      logEntries: jasmine.createSpy('logEntries').and.returnValue(of({
+        elements: [], size: 0, page: 0, page_count: 0, page_size: 250, entry_count: 0
+      })),
       statusSubject: new BehaviorSubject<any>(null),
       isWindowOpenedSubject: new BehaviorSubject<boolean>(true)
     };
@@ -52,5 +54,22 @@ describe('LogdashboardComponent', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('should pass combined filters and reset pagination when applying filters', () => {
+    component.currentPage = 3;
+    component.filters = {level: 'error', component: 'fetch', source: 'ARD', fetch_run_id: 'run-1'};
+    component.applyFilters();
+    expect(apiServiceMock.logEntries).toHaveBeenCalledWith(0, {
+      level: 'error', component: 'fetch', source: 'ARD', fetch_run_id: 'run-1'
+    });
+  });
+
+  it('should clear filters when requested', () => {
+    component.filters = {level: 'warn', component: 'search', source: 'ZDF', fetch_run_id: 'run-2'};
+    component.clearFilters();
+    expect(apiServiceMock.logEntries).toHaveBeenCalledWith(0, {
+      level: '', component: '', source: '', fetch_run_id: ''
+    });
   });
 });

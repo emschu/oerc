@@ -28,6 +28,9 @@ export class SearchPipe implements PipeTransform {
     if (value && args.length > 0) {
       const split = args[0].split(',');
       for (const singleKeyword of split) {
+        if (!singleKeyword) {
+          continue;
+        }
         value = value?.replace(new RegExp('(' + singleKeyword + ')', 'gi'), (a: string, b: string) => {
           return '<span class="keyword-search">' + b + '</span>';
         });

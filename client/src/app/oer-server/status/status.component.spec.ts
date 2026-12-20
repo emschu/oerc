@@ -16,37 +16,31 @@
  * License along with this program.
  * If not, see <https://www.gnu.org/licenses/>.
  */
-import { waitForAsync, ComponentFixture, TestBed } from '@angular/core/testing';
-import { ApiService } from '../api.service';
-import { of, BehaviorSubject } from 'rxjs';
+import {signal} from '@angular/core';
+import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {StatusResponse} from '../entities';
+import {ApiService} from '../api.service';
 
-import { StatusComponent } from './status.component';
+import {StatusComponent} from './status.component';
 
 describe('StatusComponent', () => {
   let component: StatusComponent;
   let fixture: ComponentFixture<StatusComponent>;
   let apiServiceMock: any;
 
-  beforeEach(waitForAsync(() => {
+  beforeEach(async () => {
     apiServiceMock = {
-      ping: jasmine.createSpy('ping').and.returnValue(of({})),
-      updateStatus: jasmine.createSpy('updateStatus'),
-      isLiveSubject: new BehaviorSubject<boolean | null>(null),
-      isInErrorsSubject: new BehaviorSubject<boolean>(false),
-      statusSubject: new BehaviorSubject<any>(null),
-      isWindowOpenedSubject: new BehaviorSubject<boolean>(true)
+      status: signal<StatusResponse | null>(null),
+      updateStatus: jasmine.createSpy('updateStatus')
     };
 
-    TestBed.configureTestingModule({
-      declarations: [ StatusComponent ],
+    await TestBed.configureTestingModule({
+      imports: [StatusComponent],
       providers: [
-        { provide: ApiService, useValue: apiServiceMock }
+        {provide: ApiService, useValue: apiServiceMock}
       ]
-    })
-    .compileComponents();
-  }));
+    }).compileComponents();
 
-  beforeEach(() => {
     fixture = TestBed.createComponent(StatusComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
@@ -54,5 +48,9 @@ describe('StatusComponent', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('should refresh the status on init', () => {
+    expect(apiServiceMock.updateStatus).toHaveBeenCalled();
   });
 });

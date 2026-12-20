@@ -20,9 +20,7 @@
   <div class="column col-12">
     <div class="card">
       <div class="card-body">
-        <h3>Recommendations @if (recommendations && recommendations.length > 0) {
-          <span>({{ recommendations.length }}
-          results)</span>
+        <h3>{{ recommendations?.length ?? 0 }} Recommendations @if (recommendations && recommendations.length > 0) {
         }</h3>
       </div>
     </div>
@@ -50,34 +48,36 @@
       <div class="rec_table">
         <table>
           <thead>
-            <tr>
-              <th>Channel &amp; Time</th>
-              <th>Title</th>
-              <th>Description</th>
-            </tr>
+          <tr>
+            <th>Channel &amp; Time</th>
+            <th>Title</th>
+            <th>Description</th>
+          </tr>
           </thead>
           <tbody>
             @for (item of recommendations; track item) {
               <tr>
                 <td class="col_start_date"><span
-                class="channel_label">{{ apiService.getChannelById(item.channel_id)?.title}}</span><br/>
-                @if (item.program_entry.is_deprecated) {
-                  <span class="label label-warning">Could be out-of-date!</span>
-                }
-                {{item.program_entry.start_date_time | appDate:'full-medium' }}-{{item.program_entry.end_date_time | appDate:'time-medium' }}<br/>
-                @if (item.program_entry.image_links && item.program_entry.image_links.length > 0) {
-                  <img
-                    alt="program entry preview image"
-                    class="img-responsive img-fit-contain"
-                    src="{{item.program_entry.image_links[0].url}}"
-                    loading="lazy"/>
+                  class="channel_label">{{ apiService.getChannelById(item.channel_id)?.title }}</span><br/>
+                  @if (item.program_entry.is_deprecated) {
+                    <span class="label label-warning">Could be out-of-date!</span>
+                  }
+                  {{ item.program_entry.start_date_time | appDate:'full-medium' }}
+                  -{{ item.program_entry.end_date_time | appDate:'time-medium' }}<br/>
+                  @if (item.program_entry.image_links && item.program_entry.image_links.length > 0) {
+                    <img
+                      alt="program entry preview image"
+                      class="img-responsive img-fit-contain"
+                      src="{{item.program_entry.image_links[0].url}}"
+                      loading="lazy"/>
                   }<br/>
                   <em>Keywords: {{ item.keywords }}</em>
                 </td>
-                <td class="col_title" [innerHTML]="$safeNavigationMigration(item?.program_entry?.title) | search:item.keywords">
+                <td class="col_title"
+                    [innerHTML]="$safeNavigationMigration(item?.program_entry?.title) | search:item.keywords">
                 </td>
                 <td class="col_description"
-                [innerHTML]="$safeNavigationMigration(item?.program_entry?.description) | readMore | search:item.keywords"></td>
+                    [innerHTML]="$safeNavigationMigration(item?.program_entry?.description) | search:item.keywords | readMore"></td>
               </tr>
             }
           </tbody>

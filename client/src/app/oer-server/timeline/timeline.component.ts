@@ -176,6 +176,31 @@ export class TimelineComponent implements OnInit, OnDestroy, AfterViewInit {
     this.moveToNow();
   }
 
+  @HostListener('window:resize')
+  onWindowResize(): void {
+    if (this.timeLine) {
+      const height = this.calculateTimelineHeight();
+      this.timeLine.setOptions({maxHeight: height, minHeight: height});
+    }
+  }
+
+  private calculateTimelineHeight(): number {
+    const container = document.getElementById('program_timeline');
+    if (!container) {
+      return window.innerHeight;
+    }
+
+    const containerStyles = getComputedStyle(container);
+    const verticalMargins = (parseFloat(containerStyles.marginTop) || 0) +
+      (parseFloat(containerStyles.marginBottom) || 0);
+    const menu = container.querySelector<HTMLElement>('.menu');
+    const menuHeight = menu?.getBoundingClientRect().height ?? 0;
+    const containerTop = container.getBoundingClientRect().top + window.scrollY;
+
+    // Use the space that is left on the screen for the timeline itself.
+    return Math.max(450, Math.floor(window.innerHeight - containerTop - menuHeight - verticalMargins));
+  }
+
   initTimeLine(): void {
     // DOM element where the Timeline will be attached
     const container = document.getElementById('program_timeline');
@@ -188,6 +213,7 @@ export class TimelineComponent implements OnInit, OnDestroy, AfterViewInit {
     // create groups
     const groups: DataSet<TimelineGroup> = new DataSet({fieldId: 'id'});
     const now = dayjs().locale(environment.locale);
+    const timelineHeight = this.calculateTimelineHeight();
     const options: TimelineOptions = {
       align: 'center',
       locale: environment.locale,
@@ -205,8 +231,8 @@ export class TimelineComponent implements OnInit, OnDestroy, AfterViewInit {
       zoomMin: 1000 * 60 * 60 * 2,
       zoomKey: 'ctrlKey',
       zoomMax: 200000000,
-      maxHeight: 550,
-      minHeight: 450,
+      maxHeight: timelineHeight,
+      minHeight: timelineHeight,
       moveable: false,
       multiselect: false,
       multiselectPerGroup: false,
@@ -272,8 +298,7 @@ export class TimelineComponent implements OnInit, OnDestroy, AfterViewInit {
         const programList: DeepPartial<DataItem[]> = [];
 
         function getAdditionalTitleInfo(singleProgramEntry: ProgramEntryEssential): string {
-          // todo i18n
-          return ' | CreatedAt: ' + dayjs(singleProgramEntry.created_at).locale(environment.locale).format('D.M HH:mm:ss');
+          return ' | Created at: ' + dayjs(singleProgramEntry.created_at).locale(environment.locale).format('D.M HH:mm:ss');
         }
 
         programEntries.forEach((singleProgramEntry: any) => {

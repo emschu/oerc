@@ -28,6 +28,26 @@
   </div>
 </div>
 
+<div class="columns head-section">
+  <div class="column col-12">
+    <div class="card">
+      <div class="card-body">
+        <div class="search-range-controls">
+          <label for="search_date_range_picker">Time range (max. 21 days)</label>
+          <div class="has-icon-right">
+            <input #dateRangePicker id="search_date_range_picker" type="text" class="form-input"
+                   placeholder="Select time range" aria-label="Search time range"/>
+            <i class="form-icon icon icon-time"></i>
+          </div>
+        </div>
+        @if (rangeError) {
+          <div class="text-error mt-1">{{ rangeError }}</div>
+        }
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="columns">
   <div class="column col-12">
     @if (programEntryList && programEntryList.length > 0) {
@@ -53,7 +73,7 @@
               </td>
               <td class="col_title" [innerHTML]="item.title | search:searchString"></td>
               <td class="col_description"
-              [innerHTML]="item.description | readMore | search:searchString"></td>
+              [innerHTML]="item.description | search:searchString | readMore"></td>
             </tr>
           }
         </tbody>
