@@ -12,6 +12,17 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26'
+      - name: Node 24.x
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+      - name: npm install
+        run: |
+          cd client
+          npm ci
       - name: Build Artifacts
         run: make release
       - name: Build Changelog

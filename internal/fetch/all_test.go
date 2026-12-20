@@ -19,6 +19,7 @@ package fetch
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -220,5 +221,59 @@ func TestReportFailureCapsSamplesAndLogsAggregate(t *testing.T) {
 	}
 	if got := f.Run.Counters.Snapshot().Failures; got != 7 {
 		t.Fatalf("expected all failures counted, got %d", got)
+	}
+}
+
+// selectiveParser only accepts days that are not before a cutoff.
+type selectiveParser struct {
+	recordingParser
+	cutoff time.Time
+}
+
+func (p *selectiveParser) Base() *Parser { return &p.Parser }
+
+func (p *selectiveParser) IsDateValidToFetch(day *time.Time) (bool, error) {
+	if day.Before(p.cutoff) {
+		return false, errors.New("day is too far in the past")
+	}
+	return true, nil
+}
+
+func TestFetchSkipsUnavailableDaysInsteadOfFailing(t *testing.T) {
+	cfg := config.AppConfig{
+		DbType: "sqlite", DbHost: filepath.Join(t.TempDir(), "test.sqlite"), TimeZone: "UTC",
+		ServerHost: "127.0.0.1", ServerPort: 8080, EnableProgramEntryCollection: true,
+	}
+	s, err := store.Open(cfg)
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.Migrate(context.Background()); err != nil {
+		t.Fatalf("migrate test store: %v", err)
+	}
+	f := &Fetcher{Config: cfg, Store: s, Run: NewFetchRun()}
+
+	// three days, only the last two are available
+	window := NewSpecificWindow(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC))
+	parser := &selectiveParser{cutoff: time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)}
+	if err := f.FetchAll(context.Background(), []Source{{Key: "ARD", Parser: parser, Workers: 1}}, window); err != nil {
+		t.Fatalf("unavailable days must be skipped, got: %v", err)
+	}
+	channels := model.GetChannelsOfFamily(s.DB, model.GetChannelFamily(s.DB, "ARD"))
+	if len(parser.handledDays) != 2*len(channels) {
+		t.Fatalf("expected %d handled days, got %d", 2*len(channels), len(parser.handledDays))
+	}
+	if parser.postProcess == nil {
+		t.Fatal("post processing must still run when days were skipped")
+	}
+
+	// no day at all is available: still no failure
+	parser = &selectiveParser{cutoff: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)}
+	if err := f.FetchAll(context.Background(), []Source{{Key: "ARD", Parser: parser, Workers: 1}}, window); err != nil {
+		t.Fatalf("a window without available days must not fail, got: %v", err)
+	}
+	if len(parser.handledDays) != 0 {
+		t.Fatalf("expected no handled days, got %d", len(parser.handledDays))
 	}
 }

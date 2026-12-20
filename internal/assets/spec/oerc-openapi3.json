@@ -252,22 +252,27 @@
         "parameters": [
           {
             "allowEmptyValue": true,
-            "description": "channel_id must be valid or empty, 0 = all",
+            "description": "optional channel id to restrict the result to a single channel, 0 or omitted means all channels",
             "in": "query",
             "name": "channel_id",
             "required": false,
             "schema": {
-              "type": "string"
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
             },
             "style": "form"
           },
           {
             "allowEmptyValue": false,
-            "description": "from, RFC3339 format",
+            "description": "start of the date range, RFC3339 format, must be before 'to' and the range must not exceed 21 days",
             "in": "query",
             "name": "from",
-            "required": false,
+            "required": true,
             "schema": {
+              "examples": [
+                "2026-12-01T00:00:00Z"
+              ],
               "format": "date-time",
               "type": "string"
             },
@@ -275,11 +280,14 @@
           },
           {
             "allowEmptyValue": false,
-            "description": "to, RFC3339 format",
+            "description": "end of the date range, RFC3339 format, must be after 'from' and the range must not exceed 21 days",
             "in": "query",
             "name": "to",
-            "required": false,
+            "required": true,
             "schema": {
+              "examples": [
+                "2026-12-02T00:00:00Z"
+              ],
               "format": "date-time",
               "type": "string"
             },
@@ -1021,11 +1029,14 @@
         "parameters": [
           {
             "allowEmptyValue": false,
-            "description": "from timestamp",
+            "description": "start of the date range, RFC3339 format, must be before 'to' and the range must not exceed 14 days",
             "in": "query",
             "name": "from",
-            "required": false,
+            "required": true,
             "schema": {
+              "examples": [
+                "2026-12-01T00:00:00Z"
+              ],
               "format": "date-time",
               "type": "string"
             },
@@ -1033,11 +1044,14 @@
           },
           {
             "allowEmptyValue": false,
-            "description": "from timestamp",
+            "description": "end of the date range, RFC3339 format, must be after 'from' and the range must not exceed 14 days",
             "in": "query",
             "name": "to",
-            "required": false,
+            "required": true,
             "schema": {
+              "examples": [
+                "2026-12-02T00:00:00Z"
+              ],
               "format": "date-time",
               "type": "string"
             },
@@ -1064,6 +1078,16 @@
               }
             },
             "description": "invalid request"
+          },
+          "500": {
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "internal server error"
           }
         }
       }
@@ -1124,6 +1148,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "search_days_in_future": {
+            "description": "Configured number of days in the future that are covered by the default search range",
+            "format": "int64",
+            "type": "integer"
+          },
           "version": {
             "type": "string"
           },
@@ -1158,6 +1187,7 @@
           "log_count",
           "program_entry_count",
           "recommendation_count",
+          "search_days_in_future",
           "server_date_time",
           "tv_channel_families",
           "tv_channels",

@@ -28,8 +28,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"gorm.io/driver/postgres"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"gorm.io/gorm/schema"
@@ -75,8 +75,10 @@ func Open(cfg config.AppConfig) (*Store, error) {
 		if cfg.DbSSLEnabled {
 			sslMode = "require"
 		}
-		dsn := fmt.Sprintf("host=%s port=%d user=%s dbname=%s password=%s sslmode=%s TimeZone=%s",
-			cfg.DbHost, cfg.DbPort, cfg.DbUser, cfg.DbName, cfg.DbPassword, sslMode, cfg.TimeZone)
+		// search_path is part of the DSN so that every pooled connection resolves
+		// unqualified relation names (like the status view) in the configured schema.
+		dsn := fmt.Sprintf("host=%s port=%d user=%s dbname=%s password=%s sslmode=%s TimeZone=%s search_path=%s",
+			cfg.DbHost, cfg.DbPort, cfg.DbUser, cfg.DbName, cfg.DbPassword, sslMode, cfg.TimeZone, cfg.DbSchema)
 		db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{
 			SkipDefaultTransaction: true,
 			Logger:                 gormLogger,
@@ -97,7 +99,8 @@ func Open(cfg config.AppConfig) (*Store, error) {
 		}
 	case "sqlite":
 		path := resolvePath(cfg.DbHost)
-		dsn := fmt.Sprintf("%s?_journal_mode=WAL&_busy_timeout=5000&cache=shared", path)
+		// pure-Go driver: pragmas are passed as _pragma parameters
+		dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", path)
 		db, err = gorm.Open(sqlite.Open(dsn), &gorm.Config{
 			SkipDefaultTransaction: true,
 			Logger:                 gormLogger,

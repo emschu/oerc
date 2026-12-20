@@ -116,3 +116,14 @@ func TestStatusView(t *testing.T) {
 		t.Fatalf("expected 27 channels in status view, got %d", info.ChannelCount)
 	}
 }
+
+func TestStatusViewName(t *testing.T) {
+	postgres := &Store{Config: config.AppConfig{DbType: "Postgres", DbSchema: "oerc"}}
+	if got := postgres.StatusViewName(); got != "oerc.status_info" {
+		t.Fatalf("postgres view must be schema-qualified, got %q", got)
+	}
+	sqliteStore := &Store{Config: config.AppConfig{DbType: "sqlite"}}
+	if got := sqliteStore.StatusViewName(); got != "status_info" {
+		t.Fatalf("sqlite view must not be qualified, got %q", got)
+	}
+}

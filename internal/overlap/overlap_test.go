@@ -138,3 +138,31 @@ func TestClearDeprecationsResetsCollisionCheck(t *testing.T) {
 		t.Fatalf("deprecation state must be reset, got %+v", cleared)
 	}
 }
+
+func TestHandleOverlapsByDayKeepsCollisionsWhenQueryFails(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	channel := firstChannel(t, s)
+	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	first := createTestEntry(t, s, &channel, day.Add(20*time.Hour), time.Hour)
+	createTestEntry(t, s, &channel, day.Add(20*time.Hour+30*time.Minute), time.Hour)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	handleOverlapsByDay(ctx, s, s.Config, &wg, &channel, day)
+	wg.Wait()
+
+	// an unsupported database type makes the overlap query fail
+	broken := s.Config
+	broken.DbType = "unsupported"
+	wg.Add(1)
+	handleOverlapsByDay(ctx, s, broken, &wg, &channel, day)
+	wg.Wait()
+
+	var entry model.ProgramEntry
+	s.DB.Preload("CollisionEntries").First(&entry, first.ID)
+	if !entry.IsDeprecated || len(entry.CollisionEntries) != 1 {
+		t.Fatalf("collisions must survive a failed overlap query, got deprecated=%t collisions=%d",
+			entry.IsDeprecated, len(entry.CollisionEntries))
+	}
+}

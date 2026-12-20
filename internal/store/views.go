@@ -39,9 +39,17 @@ type StatusInfoModel struct {
 	CreatedAt           string
 }
 
-// TableName returns the view name. PostgreSQL schema resolution is handled by
-// the search_path set during migration.
+// TableName returns the unqualified view name. Use Store.StatusViewName to get
+// the name that is valid for the configured database.
 func (s *StatusInfoModel) TableName() string { return "status_info" }
+
+// StatusViewName returns the (schema-qualified for PostgreSQL) status view name.
+func (s *Store) StatusViewName() string {
+	if strings.ToLower(s.Config.DbType) == "postgres" {
+		return fmt.Sprintf("%s.status_info", s.Config.DbSchema)
+	}
+	return "status_info"
+}
 
 // GetMaterializedStatusViewQuery builds the SQL behind the status view.
 func (s *Store) GetMaterializedStatusViewQuery() string {
@@ -69,8 +77,8 @@ func (s *Store) SetupMaterializedView(ctx context.Context) error {
 	var statements []string
 	if strings.ToLower(s.Config.DbType) == "postgres" {
 		statements = []string{
-			`drop materialized view if exists status_info`,
-			fmt.Sprintf(`create materialized view status_info as %s`, query),
+			fmt.Sprintf(`drop materialized view if exists %s`, s.StatusViewName()),
+			fmt.Sprintf(`create materialized view %s as %s`, s.StatusViewName(), query),
 		}
 	} else {
 		statements = []string{
@@ -93,14 +101,14 @@ func (s *Store) RefreshMaterializedView(ctx context.Context) error {
 		return nil
 	}
 	var exists bool
-	result := s.DB.WithContext(ctx).Raw(`SELECT EXISTS (SELECT 1 FROM pg_matviews WHERE matviewname = 'status_info')`).Scan(&exists)
+	result := s.DB.WithContext(ctx).Raw(`SELECT EXISTS (SELECT 1 FROM pg_matviews WHERE schemaname = ? AND matviewname = 'status_info')`, s.Config.DbSchema).Scan(&exists)
 	if result.Error != nil {
 		return fmt.Errorf("check status view: %w", result.Error)
 	}
 	if !exists {
 		return s.SetupMaterializedView(ctx)
 	}
-	if err := s.DB.WithContext(ctx).Exec(`REFRESH MATERIALIZED VIEW status_info`).Error; err != nil {
+	if err := s.DB.WithContext(ctx).Exec(fmt.Sprintf(`REFRESH MATERIALIZED VIEW %s`, s.StatusViewName())).Error; err != nil {
 		return fmt.Errorf("refresh status view: %w", err)
 	}
 	return nil
@@ -109,7 +117,7 @@ func (s *Store) RefreshMaterializedView(ctx context.Context) error {
 // ReadStatusInfo reads the aggregated status view.
 func (s *Store) ReadStatusInfo(ctx context.Context) (*StatusInfoModel, error) {
 	var info StatusInfoModel
-	if err := s.DB.WithContext(ctx).Model(&StatusInfoModel{}).First(&info).Error; err != nil && err != gorm.ErrRecordNotFound {
+	if err := s.DB.WithContext(ctx).Table(s.StatusViewName()).Take(&info).Error; err != nil && err != gorm.ErrRecordNotFound {
 		return nil, fmt.Errorf("read status view: %w", err)
 	}
 	return &info, nil

@@ -345,13 +345,10 @@ func (s *Server) getStatusResponse(ctx context.Context) (*StatusResponse, error)
 		return nil, err
 	}
 
-	db := s.Store.DB.WithContext(ctx)
-
-	var statusInfoModel = store.StatusInfoModel{}
-
-	statusViewQueryErr := db.Model(store.StatusInfoModel{}).Find(&statusInfoModel)
-	if statusViewQueryErr.Error != nil {
-		s.logger().Error(ctx, fmt.Sprintf("Could not read status information: %v", statusViewQueryErr.Error))
+	statusInfoModel, statusViewQueryErr := s.Store.ReadStatusInfo(ctx)
+	if statusViewQueryErr != nil {
+		s.logger().Error(ctx, fmt.Sprintf("Could not read status information: %v", statusViewQueryErr))
+		statusInfoModel = &store.StatusInfoModel{}
 	}
 
 	var response = StatusResponse{
@@ -362,6 +359,7 @@ func (s *Server) getStatusResponse(ctx context.Context) (*StatusResponse, error)
 		TvShowCount:         statusInfoModel.TvShowCount,
 		LogCount:            statusInfoModel.LogCount,
 		RecommendationCount: statusInfoModel.RecommendationCount,
+		SearchDaysInFuture:  s.App.Config.SearchDaysInFuture,
 		Version:             app.Version,
 		ServerDateTime:      time.Now().Format(time.RFC3339),
 		DataStartTime:       statusInfoModel.DataStartTime,

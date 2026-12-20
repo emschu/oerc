@@ -24,7 +24,7 @@ COPY go.mod ./
 COPY go.sum ./
 RUN go mod download && mkdir /app/project
 COPY . ./project
-RUN cd ./project && go build -o /app/oerc -ldflags "-s -w" ./cmd/oerc
+RUN cd ./project && CGO_ENABLED=0 go build -o /app/oerc -ldflags "-s -w" ./cmd/oerc
 
 FROM golang:1.26-alpine
 MAINTAINER emschu <emschu@mailbox.org>

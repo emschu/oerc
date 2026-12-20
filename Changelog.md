@@ -7,8 +7,10 @@
 - UI: Make top bar sticky and table fits window height
 - UI: Make "... More" handling more robust
 - UI: Add a new status section
-- UI: Add time-range selector to search
+- UI: Add time-range selector to search (the default range follows `SearchDaysInFuture`)
 - Revamp application logging
+- SQLite: use the pure-Go driver (no cgo required), so all cross-compiled release binaries and the Docker image can use SQLite. Existing SQLite databases keep working
+- Development: `make test` and `make cover` only run the project packages
 
 ## 0.26.0 - 2026/11/08
 - Fix wrong date formatting in SRF integration

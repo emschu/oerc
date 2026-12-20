@@ -130,6 +130,60 @@ func TestGetXMLTvHandlerRangeLimits(t *testing.T) {
 	}
 }
 
+func TestGetXMLTvHandlerValidationErrors(t *testing.T) {
+	s := newTestServer(t)
+	invalid := []string{
+		"",
+		"?from=2026-01-01T00:00:00Z",
+		"?to=2026-01-02T00:00:00Z",
+		"?from=nodate&to=2026-01-02T00:00:00Z",
+		"?from=2026-01-01T00:00:00Z&to=nodate",
+		"?from=2026-01-10T00:00:00Z&to=2026-01-01T00:00:00Z",
+		"?from=2026-01-01T00:00:00Z&to=2026-01-01T00:00:00Z",
+	}
+	for _, query := range invalid {
+		recorder := performGet(s, "/api/v2/xmltv"+query, s.getXMLTvHandler)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for '%s', got %d: %s", query, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestGetProgramHandlerValidationErrors(t *testing.T) {
+	s := newTestServer(t)
+	invalid := []string{
+		"",
+		"?from=2026-01-01T00:00:00Z",
+		"?to=2026-01-02T00:00:00Z",
+		"?from=nodate&to=2026-01-02T00:00:00Z",
+		"?from=2026-01-01T00:00:00Z&to=nodate",
+		"?from=2026-01-10T00:00:00Z&to=2026-01-01T00:00:00Z",
+		"?from=2026-01-01T00:00:00Z&to=2026-01-01T00:00:00Z",
+		"?from=2026-01-01T00:00:00Z&to=2026-01-23T00:00:00Z",
+		"?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z&channel_id=abc",
+	}
+	for _, query := range invalid {
+		recorder := performGet(s, "/api/v2/program"+query, s.getProgramHandler)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for '%s', got %d: %s", query, recorder.Code, recorder.Body.String())
+		}
+	}
+	unknown := performGet(s, "/api/v2/program?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z&channel_id=999999", s.getProgramHandler)
+	if unknown.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for an unknown channel, got %d: %s", unknown.Code, unknown.Body.String())
+	}
+	for _, query := range []string{
+		"?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
+		"?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z&channel_id=0",
+		"?from=2026-01-01T00:00:00Z&to=2026-01-22T00:00:00Z",
+	} {
+		recorder := performGet(s, "/api/v2/program"+query, s.getProgramHandler)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("expected 200 for '%s', got %d: %s", query, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
 func TestGetSearchHandlerValidationErrors(t *testing.T) {
 	s := newTestServer(t)
 	invalid := []string{

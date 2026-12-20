@@ -66,7 +66,8 @@ Simple liveness check, always returns `200`:
 Returns aggregated status information about the installation: entity counts
 (channels, channel families, program entries, tv shows, image links, log entries,
 recommendations), the server version, the current server date time, the time range
-of the available program data and the full lists of channels and channel families.
+of the available program data, the configured `search_days_in_future` (the horizon of
+the default `/search` range) and the full lists of channels and channel families.
 
 ## Channels
 

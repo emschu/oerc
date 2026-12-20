@@ -28,6 +28,7 @@ import {
   OnInit,
   ViewChild
 } from '@angular/core';
+import {HttpErrorResponse} from '@angular/common/http';
 import {ActivatedRoute, Router} from '@angular/router';
 import {ApiService} from '../api.service';
 import {ProgramEntry} from '../entities';
@@ -81,17 +82,33 @@ export class SearchComponent extends AbstractReadMoreComponent implements OnInit
   private pendingRange: [string, string] | null = null;
 
   private readonly datePickerFormat = 'DD.MM.YY HH:mm';
-  // Mirrors the server default search range: the last 24 hours up to the configured
-  // SearchDaysInFuture horizon (5 days by default, at 03:00 local time).
-  private readonly initialRange: [Date, Date] = [
-    dayjs().subtract(24, 'hour').toDate(),
-    dayjs().add(6, 'day').hour(3).minute(0).second(0).millisecond(0).toDate()
-  ];
+  // True while the server applies its default range (no range in the URL).
+  private usingDefaultRange = false;
+  private defaultRangeDays: number | null = null;
+
+  /**
+   * Mirrors the server default search range: the last 24 hours up to the configured
+   * SearchDaysInFuture horizon (03:00 of the following day). The horizon is taken from
+   * the status response, 5 days (the shipped default) are assumed until it is loaded.
+   */
+  private defaultRange(): [Date, Date] {
+    const days = this.apiService.status()?.search_days_in_future ?? 5;
+    this.defaultRangeDays = days;
+    return [
+      dayjs().subtract(24, 'hour').toDate(),
+      dayjs().add(days + 1, 'day').hour(3).minute(0).second(0).millisecond(0).toDate()
+    ];
+  }
 
   constructor() {
     super();
     effect(() => {
       const status = this.apiService.status();
+      if (this.usingDefaultRange && status && status.search_days_in_future !== this.defaultRangeDays) {
+        // the status arrived after the page was opened: show the real default range
+        const [defaultFrom, defaultTo] = this.defaultRange();
+        this.setPickerDates(defaultFrom.toISOString(), defaultTo.toISOString());
+      }
       if (status?.data_start_time && status?.data_end_time) {
         this.dateTimePickrInstance?.set({
           minDate: dayjs(status.data_start_time).format(),
@@ -121,7 +138,7 @@ export class SearchComponent extends AbstractReadMoreComponent implements OnInit
       minuteIncrement: 15,
       enableSeconds: false,
       mode: 'range',
-      defaultDate: this.initialRange,
+      defaultDate: this.defaultRange(),
       onChange: (selectedDates: Date[]) => this.onDateRangeChange(selectedDates),
       parseDate: (dateString: string) => {
         const parts = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s+(\d{1,2}):(\d{2})$/.exec(dateString.trim());
@@ -160,19 +177,18 @@ export class SearchComponent extends AbstractReadMoreComponent implements OnInit
       const from = params.get('from');
       const to = params.get('to');
       if (from && to && this.isValidRange(new Date(from), new Date(to))) {
+        this.usingDefaultRange = false;
         this.rangeError = '';
         this.setPickerDates(from, to);
         this.runSearch(searchKey, from, to);
       } else {
-        if (from || to) {
-          this.rangeError = 'Invalid time range, using the initial search range.';
-        } else {
-          this.rangeError = '';
-        }
-        // No range in the URL: use the dates the picker starts with.
-        const [initialFrom, initialTo] = this.initialRange;
-        this.setPickerDates(initialFrom.toISOString(), initialTo.toISOString());
-        this.runSearch(searchKey, initialFrom.toISOString(), initialTo.toISOString());
+        this.rangeError = (from || to) ? 'Invalid time range, using the default search range.' : '';
+        // No (valid) range in the URL: let the server apply its default range and show it
+        // in the picker.
+        this.usingDefaultRange = true;
+        const [defaultFrom, defaultTo] = this.defaultRange();
+        this.setPickerDates(defaultFrom.toISOString(), defaultTo.toISOString());
+        this.runSearch(searchKey, null, null);
       }
     });
   }
@@ -198,17 +214,31 @@ export class SearchComponent extends AbstractReadMoreComponent implements OnInit
     this.searchSubscription?.unsubscribe();
     this.isSearchInProgressIndicator = true;
     this.apiService.isLoadingSubject.set(true);
+    let received = false;
     this.searchSubscription = this.apiService.search(searchKey, from, to).subscribe({
       next: value => {
+        received = true;
         this.isInErrors = false;
         this.programEntryList = value ?? [];
         this.finishLoading();
       },
       error: err => {
+        received = true;
         this.isInErrors = true;
         console.error(err);
+        const serverMessage = err instanceof HttpErrorResponse ? err.error?.message : null;
+        this.rangeError = typeof serverMessage === 'string' ? serverMessage : this.rangeError;
         this.programEntryList = [];
         this.finishLoading();
+      },
+      complete: () => {
+        // The API service completes without a value if the API is unavailable (or a
+        // request failed with a server error): do not keep the loading state forever.
+        if (!received) {
+          this.isInErrors = true;
+          this.programEntryList = [];
+          this.finishLoading();
+        }
       }
     });
   }

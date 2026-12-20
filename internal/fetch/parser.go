@@ -113,23 +113,45 @@ func (p *Parser) Fetch(ctx context.Context, parser ParserInterface) (err error) 
 		pool := pond.New(p.ParallelWorkersCount, 100, WorkerPoolIdleTimeout(), pond.PanicHandler(func(v any) {
 			p.Fetcher.ReportFailure(programCtx, fmt.Sprintf("Worker pool panic: %v", v))
 		}))
+		// Always wait for submitted work, whatever happens below.
+		var poolStopped bool
+		stopPool := func() {
+			if !poolStopped {
+				poolStopped = true
+				pool.StopAndWait()
+			}
+		}
+		defer stopPool()
+
+		skipped := make(map[string]int)
+		submitted := 0
 		for _, channel := range channels {
 			for _, day := range days {
 				chn, dayToFetch := channel, day
 				ok, dateErr := parser.IsDateValidToFetch(&dayToFetch)
-				if dateErr != nil {
-					return fmt.Errorf("validate date %s of channel #%d: %w",
-						dayToFetch.Format("2006-01-02"), chn.ID, dateErr)
-				}
-				if ok {
+				if ok && dateErr == nil {
+					submitted++
 					pool.Submit(func() { parser.HandleDay(programCtx, chn, dayToFetch) })
-				} else {
-					sourceLogger.Debug(programCtx, fmt.Sprintf("Skipping date %s of channel #%d",
-						dayToFetch.Format("2006-01-02"), chn.ID))
+					continue
 				}
+				// Days outside of what the Source offers are skipped, they must not
+				// abort the import of the remaining days and Sources.
+				reason := "not available"
+				if dateErr != nil {
+					reason = dateErr.Error()
+				}
+				skipped[reason]++
+				sourceLogger.Debug(programCtx, fmt.Sprintf("Skipping date %s of channel #%d: %s",
+					dayToFetch.Format("2006-01-02"), chn.ID, reason))
 			}
 		}
-		pool.StopAndWait()
+		for reason, count := range skipped {
+			sourceLogger.Warn(programCtx, fmt.Sprintf("Skipped %d channel days: %s", count, reason))
+		}
+		if submitted == 0 && len(skipped) > 0 {
+			sourceLogger.Warn(programCtx, "No date of the requested window can be fetched from this Source")
+		}
+		stopPool()
 		parser.PostProcess(withPhase(ctx, "postprocess"))
 	}
 	return nil

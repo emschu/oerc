@@ -17,8 +17,8 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 import {Injectable, signal, WritableSignal} from '@angular/core';
-import {HttpClient} from '@angular/common/http';
-import {EMPTY, Observable, Subscription} from 'rxjs';
+import {HttpClient, HttpErrorResponse} from '@angular/common/http';
+import {EMPTY, Observable, Subscription, throwError} from 'rxjs';
 import {
   Channel,
   ChannelResponse,
@@ -259,7 +259,9 @@ export class ApiService {
       params.from = from;
       params.to = to;
     }
-    return this.get<ProgramEntry[]>(this.apiEndpoint + '/search', {params});
+    // 4xx answers (e.g. an invalid range) are propagated to the caller, so the search view
+    // can leave its loading state without flagging the whole API as unavailable.
+    return this.get<ProgramEntry[]>(this.apiEndpoint + '/search', {params}, true);
   }
 
   updateStatus(): void {
@@ -276,9 +278,11 @@ export class ApiService {
    *
    * @param url
    * @param options
+   * @param propagateClientErrors rethrow 4xx responses to the caller instead of
+   *   swallowing them and flagging the API as being in errors
    * @private
    */
-  private get<T>(url: string, options = {}): Observable<T> {
+  private get<T>(url: string, options = {}, propagateClientErrors = false): Observable<T> {
     if (!url.endsWith('/ping') && ((this._isInErrorsSubject() || this._isLiveSubject() === false))) {
       console.log(`api in errors or not live. Skipping request to url ${url}.`);
       return EMPTY;
@@ -294,6 +298,10 @@ export class ApiService {
         }
       ),
       catchError(err => {
+        if (propagateClientErrors && err instanceof HttpErrorResponse && err.status >= 400 && err.status < 500) {
+          console.error('http GET call rejected', url, err);
+          return throwError(() => err);
+        }
         if (err.name === 'TimeoutError') {
           console.log('request timeout reached!', err);
         }

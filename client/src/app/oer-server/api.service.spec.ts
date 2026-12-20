@@ -65,4 +65,26 @@ describe('ApiService', () => {
     expect(request.request.params.has('to')).toBeFalse();
     request.flush([]);
   });
+
+  it('should propagate client errors of a search without flagging the api as failed', () => {
+    let status: number | undefined;
+    service.search('news').subscribe({error: err => status = err.status});
+
+    httpMock.expectOne(req => req.url.endsWith('/search'))
+      .flush({status: '400', message: 'invalid'}, {status: 400, statusText: 'Bad Request'});
+
+    expect(status).toBe(400);
+    expect(service.isInErrors()).toBeFalse();
+  });
+
+  it('should flag the api as failed on a server error of a search', () => {
+    let completed = false;
+    service.search('news').subscribe({complete: () => completed = true});
+
+    httpMock.expectOne(req => req.url.endsWith('/search'))
+      .flush('boom', {status: 500, statusText: 'Server Error'});
+
+    expect(completed).toBeTrue();
+    expect(service.isInErrors()).toBeTrue();
+  });
 });

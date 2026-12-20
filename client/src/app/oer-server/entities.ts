@@ -24,6 +24,7 @@ export interface StatusResponse {
   image_links_count: number;
   log_count: number;
   recommendation_count: number;
+  search_days_in_future: number;
   version: string;
   server_date_time: string;
   data_start_time: string;

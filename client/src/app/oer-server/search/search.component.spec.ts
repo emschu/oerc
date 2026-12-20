@@ -18,8 +18,10 @@
  */
 import {signal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
-import {ActivatedRoute, ParamMap, Router, convertToParamMap} from '@angular/router';
-import {BehaviorSubject, of} from 'rxjs';
+import {ActivatedRoute, convertToParamMap, ParamMap, Router} from '@angular/router';
+import {HttpErrorResponse} from '@angular/common/http';
+import {BehaviorSubject, EMPTY, of, throwError} from 'rxjs';
+import dayjs from 'dayjs';
 
 import {ApiService} from '../api.service';
 import {SearchComponent} from './search.component';
@@ -69,9 +71,36 @@ describe('SearchComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should use the picker initial range when no range is given', () => {
-    const [initialFrom, initialTo] = component['initialRange'];
-    expect(apiServiceMock.search).toHaveBeenCalledWith('news', initialFrom.toISOString(), initialTo.toISOString());
+  it('should let the server apply its default range when no range is given', () => {
+    expect(apiServiceMock.search).toHaveBeenCalledWith('news', null, null);
+  });
+
+  it('should derive the default range from the configured search horizon', () => {
+    apiServiceMock.status.set({search_days_in_future: 2});
+    const [defaultFrom, defaultTo] = component['defaultRange']();
+    expect(dayjs(defaultTo).diff(dayjs(), 'day')).toBeGreaterThanOrEqual(2);
+    expect(dayjs(defaultTo).diff(dayjs(), 'day')).toBeLessThanOrEqual(3);
+    expect(defaultTo.getHours()).toBe(3);
+    expect(dayjs().diff(defaultFrom, 'hour')).toBeGreaterThanOrEqual(23);
+  });
+
+  it('should leave the loading state if the api does not deliver a result', () => {
+    apiServiceMock.search.and.returnValue(EMPTY);
+    paramsSubject.next(convertToParamMap({query: 'other', from, to}));
+
+    expect(component.isSearchInProgressIndicator).toBeFalse();
+    expect(component.isInErrors).toBeTrue();
+  });
+
+  it('should leave the loading state if the api rejects the request', () => {
+    apiServiceMock.search.and.returnValue(throwError(() => new HttpErrorResponse({
+      status: 400, error: {status: '400', message: 'invalid date range'}
+    })));
+    paramsSubject.next(convertToParamMap({query: 'other', from, to}));
+
+    expect(component.isSearchInProgressIndicator).toBeFalse();
+    expect(component.isInErrors).toBeTrue();
+    expect(component.rangeError).toBe('invalid date range');
   });
 
   it('should pass the time range from the url to the search api', () => {
@@ -83,8 +112,7 @@ describe('SearchComponent', () => {
   it('should ignore an invalid time range', () => {
     paramsSubject.next(convertToParamMap({query: 'news', from, to: '2027-01-01T00:00:00.000Z'}));
 
-    const [initialFrom, initialTo] = component['initialRange'];
-    expect(apiServiceMock.search).toHaveBeenCalledWith('news', initialFrom.toISOString(), initialTo.toISOString());
+    expect(apiServiceMock.search).toHaveBeenCalledWith('news', null, null);
     expect(component.rangeError).toBeTruthy();
   });
 

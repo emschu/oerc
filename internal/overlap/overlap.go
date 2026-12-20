@@ -107,7 +107,13 @@ func isSourceExcluded(cfg config.AppConfig, source string) bool {
 func handleOverlapsByDay(ctx context.Context, s *store.Store, cfg config.AppConfig, wg *sync.WaitGroup, channel *model.Channel, day time.Time) {
 	defer wg.Done()
 	db := s.DB.WithContext(ctx)
-	collisionMap := findOverlaps(ctx, cfg, db, channel, day)
+	collisionMap, err := findOverlaps(cfg, db, channel, day)
+	if err != nil {
+		// Do not touch the stored collisions: an empty result caused by a failed
+		// query must not be mistaken for "no collisions".
+		logging.From(ctx).Error(ctx, fmt.Sprintf("Error executing overlap query for channel %d on %s: %v", channel.ID, day.Format("2006-01-02"), err))
+		return
+	}
 	clearStaleCollisions(ctx, cfg, db, channel, day, collisionMap)
 	if len(*collisionMap) == 0 {
 		return
@@ -194,11 +200,12 @@ func storeCollisions(ctx context.Context, db *gorm.DB, collisions *map[uint][]ui
 	return affected
 }
 
-func findOverlaps(ctx context.Context, cfg config.AppConfig, db *gorm.DB, channel *model.Channel, day time.Time) *map[uint][]uint {
+func findOverlaps(cfg config.AppConfig, db *gorm.DB, channel *model.Channel, day time.Time) (*map[uint][]uint, error) {
 	startOfDay := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location())
 	endOfDay := time.Date(day.Year(), day.Month(), day.Day(), 23, 59, 59, 0, day.Location())
 	var query string
-	switch strings.ToLower(cfg.DbType) {
+	dbType := strings.ToLower(cfg.DbType)
+	switch dbType {
 	case "postgres":
 		query = `
 		SELECT a.channel_id, a.id as program1_id, b.id as program2_id
@@ -219,14 +226,16 @@ func findOverlaps(ctx context.Context, cfg config.AppConfig, db *gorm.DB, channe
 		  AND strftime('%Y-%m-%d %H:%M:00', a.start_date_time) < strftime('%Y-%m-%d %H:%M:00', b.end_date_time)
 		  AND strftime('%Y-%m-%d %H:%M:00', a.end_date_time) > strftime('%Y-%m-%d %H:%M:00', b.start_date_time)
 		ORDER BY a.channel_id, a.start_date_time`
+	default:
+		return nil, fmt.Errorf("unsupported database type %q", cfg.DbType)
 	}
 	var results []overlapResult
 	if err := db.Raw(query, channel.ID, startOfDay, endOfDay).Scan(&results).Error; err != nil {
-		logging.From(ctx).Error(ctx, fmt.Sprintf("Error executing overlap query for channel %d on %s: %v", channel.ID, day.Format("2006-01-02"), err))
+		return nil, err
 	}
 	collisions := make(map[uint][]uint)
 	for _, result := range results {
 		collisions[result.Program1ID] = append(collisions[result.Program1ID], result.Program2ID)
 	}
-	return &collisions
+	return &collisions, nil
 }

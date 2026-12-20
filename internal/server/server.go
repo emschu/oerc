@@ -179,6 +179,7 @@ type StatusResponse struct {
 	ImageLinksCount     uint64                 `json:"image_links_count"`
 	LogCount            uint64                 `json:"log_count"`
 	RecommendationCount uint64                 `json:"recommendation_count"`
+	SearchDaysInFuture  uint                   `json:"search_days_in_future"`
 	Version             string                 `json:"version"`
 	ServerDateTime      string                 `json:"server_date_time"`
 	DataStartTime       string                 `json:"data_start_time"`
