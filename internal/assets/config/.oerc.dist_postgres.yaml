@@ -9,7 +9,6 @@ DbPassword: root
 DbSSLEnabled: false
 # general fetch settings
 Debug: false
-ProfilingEnabled: false
 ForceUpdate: false
 TimeToRefreshInMinutes: 360
 DaysInPast: 2

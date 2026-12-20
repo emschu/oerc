@@ -226,12 +226,20 @@ Returns the configured `SearchKeywords` of the server as a JSON array of strings
 
 ### `GET /log`
 
-Returns the log entries (parse errors and informational messages) page-wise, `250`
-entries per page, newest first:
+Returns persistent event-log entries page-wise, `250` entries per page, newest
+first. Entries include the fixed context used by the log view:
 
 ```json
 {
-  "elements": [ { "id": 108, "created_at": "...", "message": "..." } ],
+  "elements": [ {
+    "id": 108,
+    "created_at": "...",
+    "level": "info",
+    "component": "fetch",
+    "source": "ARD",
+    "fetch_run_id": "20261220T120001Z-a1b2c3",
+    "message": "Fetching 8 channels over 9 days (2026-12-18 to 2026-12-26)"
+  } ],
   "size": 250,
   "page": 0,
   "page_count": 5,
@@ -240,9 +248,17 @@ entries per page, newest first:
 }
 ```
 
+Entries written before context fields were introduced have empty context values.
+
 | Parameter | Description |
 |-----------|-------------|
 | `page` | Zero-based page number, default 0. Invalid or negative values fall back to 0. |
+| `level` | Optional severity filter: `info`, `warn`, or `error`. |
+| `component` | Optional component filter, such as `fetch`, `overlap`, or `search`. |
+| `source` | Optional Source filter: `ARD`, `ZDF`, `ORF`, or `SRF`. |
+| `fetch_run_id` | Optional filter for one fetch run. |
+
+Filters are combined with logical AND and applied before pagination and counts.
 
 ### `GET /log/entry/{id}`
 

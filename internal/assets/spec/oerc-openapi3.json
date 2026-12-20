@@ -684,6 +684,48 @@
     "/log": {
       "get": {
         "operationId": "logGET",
+        "parameters": [
+          {
+            "description": "zero-based page number",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "severity filter (info, warn, error)",
+            "in": "query",
+            "name": "level",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "component filter (fetch, overlap, search)",
+            "in": "query",
+            "name": "component",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Source filter (ARD, ZDF, ORF, SRF)",
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "fetch run identifier filter",
+            "in": "query",
+            "name": "fetch_run_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1447,6 +1489,18 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "level": {
+            "type": "string"
+          },
+          "component": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "fetch_run_id": {
+            "type": "string"
           },
           "message": {
             "type": "string"

@@ -20,7 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"math"
 	"regexp"
 	"strconv"
@@ -30,6 +29,7 @@ import (
 	"github.com/gocolly/colly/v2"
 
 	"github.com/emschu/oerc/internal/fetch"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 )
 
@@ -61,7 +61,7 @@ func (s *SRFParser) PreProcess(ctx context.Context) bool {
 // fetchTvShowSRF: This method checks all the tv shows
 func (s *SRFParser) FetchTVShows(ctx context.Context) {
 	if !s.Fetcher.Config.EnableTVShowCollection || s.Fetcher.IsRecentlyFetched() {
-		s.LogRecentFetch("Skip update of srf tv shows")
+		s.LogRecentFetch(ctx, "Skip update of SRF TV shows")
 		return
 	}
 
@@ -119,21 +119,17 @@ func (s *SRFParser) HandleDay(ctx context.Context, channel model.Channel, day ti
 		"accept-language": "de-DE,de;q=0.9,en;q=0.8",
 	}, 1)
 	if response == nil || err != nil {
-		errorMessage := fmt.Sprintf("Problem fetching SRF URL '%s' %v.\n", queryURL, err)
-		s.logError(ctx, errorMessage)
-		log.Printf("%s", errorMessage)
+		s.logError(ctx, fmt.Sprintf("Problem fetching SRF URL %s: %v", queryURL, err))
 		return
 	}
 	var apiObject srfAPIResponse
 	jsonErr := json.Unmarshal([]byte(*response), &apiObject)
 	if jsonErr != nil {
-		errorMessage := fmt.Sprintf("Cannot decode SRF API response to JSON\n")
-		s.logError(ctx, errorMessage)
-		log.Printf("%s", errorMessage)
+		s.logError(ctx, fmt.Sprintf("Cannot decode SRF API response from %s as JSON: %v", queryURL, jsonErr))
 		return
 	}
-	if len(apiObject.FailedIlRequests) != 0 && s.Fetcher.Config.Debug {
-		log.Printf("Warn: Failed SRF request: %v\n", apiObject.FailedIlRequests)
+	if len(apiObject.FailedIlRequests) != 0 {
+		logging.From(ctx).Debug(ctx, fmt.Sprintf("SRF report contained %d failed requests", len(apiObject.FailedIlRequests)))
 	}
 
 	if len(apiObject.Data) > 0 {
@@ -151,7 +147,7 @@ func (s *SRFParser) HandleDay(ctx context.Context, channel model.Channel, day ti
 			}
 			programEntry.Title = title
 			programEntry.URL = queryURL
-			programEntry.Description = model.TrimAndSanitizeString(fmt.Sprintf("%s", srfEntry.Description))
+			programEntry.Description = model.TrimAndSanitizeStringWithNewLines(fmt.Sprintf("%s", srfEntry.Description))
 
 			hash := model.BuildHash([]string{
 				title,

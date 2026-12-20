@@ -33,7 +33,6 @@ import (
 // AppConfig holds the operator-supplied configuration.
 type AppConfig struct {
 	Debug                        bool     `yaml:"Debug,omitempty"`
-	ProfilingEnabled             bool     `yaml:"ProfilingEnabled,omitempty"`
 	ForceUpdate                  bool     `yaml:"ForceUpdate"`
 	TimeToRefreshInMinutes       int32    `yaml:"TimeToRefreshInMinutes"`
 	DaysInPast                   uint     `yaml:"DaysInPast"`

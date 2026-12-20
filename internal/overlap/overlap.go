@@ -21,7 +21,6 @@ package overlap
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -30,27 +29,36 @@ import (
 
 	"github.com/emschu/oerc/internal/config"
 	"github.com/emschu/oerc/internal/fetch"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 	"github.com/emschu/oerc/internal/store"
 )
 
 // FindOverlaps processes the same window as a fetch run.
 func FindOverlaps(ctx context.Context, s *store.Store, cfg config.AppConfig, window fetch.Window) error {
+	started := time.Now()
 	channels, err := s.GetChannels(ctx)
 	if err != nil {
 		return fmt.Errorf("fetch channels for overlap processing: %w", err)
 	}
-	var wg sync.WaitGroup
+	days := *window.Dates()
+	includedChannels := make([]model.Channel, 0, len(*channels))
 	for _, channel := range *channels {
-		if isSourceExcluded(cfg, channel.ChannelFamily.Title) {
-			continue
+		if !isSourceExcluded(cfg, channel.ChannelFamily.Title) {
+			includedChannels = append(includedChannels, channel)
 		}
-		for _, day := range *window.Dates() {
+	}
+	logging.From(ctx).Info(ctx, fmt.Sprintf("Checking overlaps for %d channels over %d days", len(includedChannels), len(days)))
+	var wg sync.WaitGroup
+	for i := range includedChannels {
+		channel := &includedChannels[i]
+		for _, day := range days {
 			wg.Add(1)
-			go handleOverlapsByDay(ctx, s, cfg, &wg, &channel, day)
+			go handleOverlapsByDay(ctx, s, cfg, &wg, channel, day)
 		}
 	}
 	wg.Wait()
+	logging.From(ctx).Info(ctx, fmt.Sprintf("Overlap check finished in %s", time.Since(started).Round(time.Millisecond)))
 	return nil
 }
 
@@ -99,15 +107,14 @@ func isSourceExcluded(cfg config.AppConfig, source string) bool {
 func handleOverlapsByDay(ctx context.Context, s *store.Store, cfg config.AppConfig, wg *sync.WaitGroup, channel *model.Channel, day time.Time) {
 	defer wg.Done()
 	db := s.DB.WithContext(ctx)
-	collisionMap := findOverlaps(cfg, db, channel, day)
+	collisionMap := findOverlaps(ctx, cfg, db, channel, day)
 	clearStaleCollisions(ctx, cfg, db, channel, day, collisionMap)
 	if len(*collisionMap) == 0 {
 		return
 	}
 	overlapIDs := storeCollisions(ctx, db, collisionMap)
-	if cfg.Debug {
-		log.Printf("Processing %d program item collisions of channel '%s' on day '%s'.\n", len(overlapIDs), channel.Title, day.Format("2006-01-02"))
-	}
+	logging.From(ctx).Debug(ctx, fmt.Sprintf("Processing %d program item collisions of channel %q on %s",
+		len(overlapIDs), channel.Title, day.Format("2006-01-02")))
 	for id := range *collisionMap {
 		processOverlaps(ctx, cfg, db, id)
 	}
@@ -121,7 +128,7 @@ func clearStaleCollisions(ctx context.Context, cfg config.AppConfig, db *gorm.DB
 		Where("channel_id = ? AND start_date_time BETWEEN ? AND ?", channel.ID, startOfDay, endOfDay).
 		Preload("CollisionEntries").Find(&entries)
 	if result.Error != nil {
-		log.Printf("Error fetching program items of channel %d on day '%s': %v\n", channel.ID, day.Format("2006-01-02"), result.Error)
+		logging.From(ctx).Error(ctx, fmt.Sprintf("Error fetching program items of channel %d on %s: %v", channel.ID, day.Format("2006-01-02"), result.Error))
 		return
 	}
 	for i := range entries {
@@ -131,13 +138,13 @@ func clearStaleCollisions(ctx context.Context, cfg config.AppConfig, db *gorm.DB
 		}
 		if len(entry.CollisionEntries) > 0 {
 			if err := db.Model(entry).Association("CollisionEntries").Clear(); err != nil {
-				log.Printf("Error clearing collision entries of program item #%d: %v\n", entry.ID, err)
+				logging.From(ctx).Error(ctx, fmt.Sprintf("Error clearing collision entries of program item #%d: %v", entry.ID, err))
 				continue
 			}
 		}
 		if entry.IsDeprecated {
 			if err := db.Model(entry).Updates(map[string]any{"is_deprecated": false, "last_collision_check": time.Now()}).Error; err != nil {
-				log.Printf("Error clearing deprecation status of program item #%d: %v\n", entry.ID, err)
+				logging.From(ctx).Error(ctx, fmt.Sprintf("Error clearing deprecation status of program item #%d: %v", entry.ID, err))
 			}
 		}
 	}
@@ -153,7 +160,7 @@ func processOverlaps(ctx context.Context, cfg config.AppConfig, db *gorm.DB, id 
 	now := time.Now()
 	entry.LastCollisionCheck = &now
 	if err := db.Save(&entry).Error; err != nil {
-		log.Printf("Error saving program item #%d overlap status: %v\n", entry.ID, err)
+		logging.From(ctx).Error(ctx, fmt.Sprintf("Error saving overlap status of program item #%d: %v", entry.ID, err))
 	}
 }
 
@@ -178,7 +185,7 @@ func storeCollisions(ctx context.Context, db *gorm.DB, collisions *map[uint][]ui
 		}
 		if len(related) > 0 {
 			if err := db.Model(&entry).Association("CollisionEntries").Replace(related); err != nil {
-				log.Printf("Error storing collisions of program item #%d: %v\n", entry.ID, err)
+				logging.From(ctx).Error(ctx, fmt.Sprintf("Error storing collisions of program item #%d: %v", entry.ID, err))
 				continue
 			}
 		}
@@ -187,7 +194,7 @@ func storeCollisions(ctx context.Context, db *gorm.DB, collisions *map[uint][]ui
 	return affected
 }
 
-func findOverlaps(cfg config.AppConfig, db *gorm.DB, channel *model.Channel, day time.Time) *map[uint][]uint {
+func findOverlaps(ctx context.Context, cfg config.AppConfig, db *gorm.DB, channel *model.Channel, day time.Time) *map[uint][]uint {
 	startOfDay := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location())
 	endOfDay := time.Date(day.Year(), day.Month(), day.Day(), 23, 59, 59, 0, day.Location())
 	var query string
@@ -215,7 +222,7 @@ func findOverlaps(cfg config.AppConfig, db *gorm.DB, channel *model.Channel, day
 	}
 	var results []overlapResult
 	if err := db.Raw(query, channel.ID, startOfDay, endOfDay).Scan(&results).Error; err != nil {
-		log.Printf("Error executing overlap query for channel %d on day %s: %v\n", channel.ID, day.Format("2006-01-02"), err)
+		logging.From(ctx).Error(ctx, fmt.Sprintf("Error executing overlap query for channel %d on %s: %v", channel.ID, day.Format("2006-01-02"), err))
 	}
 	collisions := make(map[uint][]uint)
 	for _, result := range results {

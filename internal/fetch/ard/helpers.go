@@ -20,21 +20,16 @@ package ard
 import (
 	"context"
 	"fmt"
-	"log"
-
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 )
 
 func (a *ARDParser) logError(ctx context.Context, msg string) {
-	if err := a.Fetcher.Log(ctx, msg, true); err != nil {
-		log.Printf("event log: %v", err)
-	}
+	a.Fetcher.ReportFailure(ctx, msg)
 }
 
 func (a *ARDParser) logInfo(ctx context.Context, msg string) {
-	if err := a.Fetcher.Log(ctx, msg, false); err != nil {
-		log.Printf("event log: %v", err)
-	}
+	logging.From(ctx).Info(ctx, msg)
 }
 
 func (a *ARDParser) saveProgramEntry(ctx context.Context, entry *model.ProgramEntry) {

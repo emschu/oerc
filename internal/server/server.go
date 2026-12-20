@@ -21,7 +21,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -32,6 +31,7 @@ import (
 
 	"github.com/emschu/oerc/internal/app"
 	"github.com/emschu/oerc/internal/assets"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 	"github.com/emschu/oerc/internal/store"
 )
@@ -42,11 +42,16 @@ type Server struct {
 	Store *store.Store
 }
 
+func (s *Server) logger() *logging.Logger {
+	return s.App.Logger.WithoutEvents().With(logging.Fields{Component: "server"})
+}
+
 // New creates a server.
 func New(a *app.App) *Server { return &Server{App: a, Store: a.Store} }
 
 // StartServer runs the HTTP server until the context is cancelled.
 func StartServer(ctx context.Context, a *app.App) error {
+	logger := a.Logger.WithoutEvents().With(logging.Fields{Component: "server"})
 	if a.Config.Debug {
 		gin.SetMode(gin.DebugMode)
 	} else {
@@ -75,10 +80,10 @@ func StartServer(ctx context.Context, a *app.App) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
-			log.Printf("server shutdown: %v\n", err)
+			logger.Error(ctx, fmt.Sprintf("Server shutdown failed: %v", err))
 		}
 	}()
-	log.Printf("Starting API server at http://%s ...\n", addr)
+	logger.Info(ctx, fmt.Sprintf("Starting API server at http://%s", addr))
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return fmt.Errorf("serve API: %w", err)
 	}
@@ -92,16 +97,16 @@ func (s *Server) Router() *gin.Engine {
 	r.Use(gin.Logger(), gzip.Gzip(gzip.DefaultCompression))
 	if len(s.App.Config.TrustedProxies) > 0 {
 		if err := r.SetTrustedProxies(s.App.Config.TrustedProxies); err != nil {
-			log.Printf("Problem trusting configured proxies: %v\n", err)
+			s.logger().Warn(context.Background(), fmt.Sprintf("Could not apply configured trusted proxies: %v", err))
 		}
 	} else if err := r.SetTrustedProxies(nil); err != nil {
-		log.Printf("Problem disabling trusted proxies: %v\n", err)
+		s.logger().Warn(context.Background(), fmt.Sprintf("Could not disable trusted proxies: %v", err))
 	}
 	r.Use(gin.Recovery())
 
 	specFS, err := assets.SpecFS()
 	if err != nil {
-		log.Printf("Problem opening embedded spec: %v\n", err)
+		s.logger().Error(context.Background(), fmt.Sprintf("Could not open embedded API specification: %v", err))
 	} else {
 		r.StaticFS("/spec", http.FS(specFS))
 	}
@@ -151,7 +156,7 @@ func (s *Server) Router() *gin.Engine {
 	if s.App.Config.ClientEnabled {
 		clientFS, err := assets.ClientFS()
 		if err != nil {
-			log.Printf("Problem opening embedded client: %v\n", err)
+			s.logger().Error(context.Background(), fmt.Sprintf("Could not open embedded client: %v", err))
 		} else {
 			r.StaticFS("/client", http.FS(clientFS))
 		}

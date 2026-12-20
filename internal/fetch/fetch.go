@@ -23,7 +23,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -36,6 +35,7 @@ import (
 	"github.com/gocolly/colly/v2"
 
 	"github.com/emschu/oerc/internal/config"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/store"
 )
 
@@ -134,17 +134,58 @@ type RunCounters struct {
 	TotalCreatedPE  atomic.Uint64
 	TotalCreatedTVS atomic.Uint64
 	TotalSkippedPE  atomic.Uint64
+	failures        atomic.Uint64
 	errors          atomic.Uint64
+}
+
+// CounterSnapshot is an immutable view of the run counters.
+type CounterSnapshot struct {
+	Requests   uint64
+	CreatedPE  uint64
+	UpdatedPE  uint64
+	SkippedPE  uint64
+	CreatedTVS uint64
+	UpdatedTVS uint64
+	Failures   uint64
+}
+
+// Snapshot captures the current counter values.
+func (c *RunCounters) Snapshot() CounterSnapshot {
+	return CounterSnapshot{
+		Requests:   c.TotalRequests.Load(),
+		CreatedPE:  c.TotalCreatedPE.Load(),
+		UpdatedPE:  c.TotalUpdatedPE.Load(),
+		SkippedPE:  c.TotalSkippedPE.Load(),
+		CreatedTVS: c.TotalCreatedTVS.Load(),
+		UpdatedTVS: c.TotalUpdatedTVS.Load(),
+		Failures:   c.failures.Load(),
+	}
+}
+
+// Since returns the counter changes since an earlier snapshot.
+func (s CounterSnapshot) Since(earlier CounterSnapshot) CounterSnapshot {
+	return CounterSnapshot{
+		Requests:   s.Requests - earlier.Requests,
+		CreatedPE:  s.CreatedPE - earlier.CreatedPE,
+		UpdatedPE:  s.UpdatedPE - earlier.UpdatedPE,
+		SkippedPE:  s.SkippedPE - earlier.SkippedPE,
+		CreatedTVS: s.CreatedTVS - earlier.CreatedTVS,
+		UpdatedTVS: s.UpdatedTVS - earlier.UpdatedTVS,
+		Failures:   s.Failures - earlier.Failures,
+	}
 }
 
 // FetchRun is the in-memory state of one import execution.
 type FetchRun struct {
 	Started  time.Time
 	Counters RunCounters
+	Failures *logging.Sampler
 }
 
 // NewFetchRun starts a new run.
-func NewFetchRun() *FetchRun { return &FetchRun{Started: time.Now()} }
+func NewFetchRun() *FetchRun {
+	return &FetchRun{Started: time.Now(), Failures: logging.NewSampler(5)}
+}
 
 func (r *FetchRun) IncrRequests()   { r.Counters.TotalRequests.Add(1) }
 func (r *FetchRun) IncrCreatedPE()  { r.Counters.TotalCreatedPE.Add(1) }
@@ -154,6 +195,7 @@ func (r *FetchRun) IncrCreatedTVS() { r.Counters.TotalCreatedTVS.Add(1) }
 func (r *FetchRun) IncrUpdatedTVS() { r.Counters.TotalUpdatedTVS.Add(1) }
 func (r *FetchRun) IncrErrors()     { r.Counters.errors.Add(1) }
 func (r *FetchRun) ResetErrors()    { r.Counters.errors.Store(0) }
+func (r *FetchRun) IncrFailures()   { r.Counters.failures.Add(1) }
 
 const errorThreshold uint64 = 20
 
@@ -171,6 +213,7 @@ type Fetcher struct {
 	Store  *store.Store
 	HTTP   *http.Client
 	Run    *FetchRun
+	Logger *logging.Logger
 }
 
 // New prepares a fetcher with a client that evaluates the configured proxy on
@@ -202,20 +245,67 @@ func proxyFor(proxyURL string, req *http.Request) (*url.URL, error) {
 	return http.ProxyURL(parsed)(req)
 }
 
-// Log appends a message to the event log, aborting the run on error.
-func (f *Fetcher) Log(ctx context.Context, msg string, isError bool) error {
-	return f.Store.LogEvent(ctx, msg, isError)
+type phaseContextKey struct{}
+
+func withPhase(ctx context.Context, phase string) context.Context {
+	return context.WithValue(ctx, phaseContextKey{}, phase)
+}
+
+func phaseFromContext(ctx context.Context) string {
+	if phase, ok := ctx.Value(phaseContextKey{}).(string); ok && phase != "" {
+		return phase
+	}
+	return "fetch"
+}
+
+// ReportFailure counts a recoverable failure and logs a bounded sample for its
+// Source and phase. Remaining failures are summarised when the Source ends.
+func (f *Fetcher) ReportFailure(ctx context.Context, message string) {
+	if f.Run == nil {
+		return
+	}
+	f.Run.IncrFailures()
+	source := logging.FieldsFrom(ctx).Source
+	phase := phaseFromContext(ctx)
+	key := source + "|" + phase
+	if f.Run.Failures == nil || f.Run.Failures.Allow(key, message) {
+		logging.From(ctx).Error(ctx, message)
+	}
+}
+
+// FlushFailureSummary records how many failures were omitted from the sample.
+func (f *Fetcher) FlushFailureSummary(ctx context.Context) {
+	if f.Run == nil || f.Run.Failures == nil {
+		return
+	}
+	for key, suppressed := range f.Run.Failures.TakeSuppressed() {
+		phase := "fetch"
+		if index := strings.LastIndex(key, "|"); index >= 0 {
+			phase = key[index+1:]
+		}
+		logging.From(ctx).Error(ctx, fmt.Sprintf(
+			"%d additional failures in phase %s were not logged; latest failure: %s",
+			suppressed.Count, phase, suppressed.Last))
+	}
 }
 
 // DoGetRequest performs an HTTP GET with retries and gzip handling.
 func (f *Fetcher) DoGetRequest(ctx context.Context, target string, headers map[string]string, retries uint) (*string, error) {
 	var lastErr error
 	for attempt := -1; attempt <= int(retries); attempt++ {
+		recordFailure := func(cause error) {
+			lastErr = cause
+			f.Run.IncrErrors()
+			if attempt < int(retries) {
+				logging.From(ctx).Debug(ctx, fmt.Sprintf(
+					"Request to %s failed on attempt %d of %d: %v",
+					target, attempt+2, int(retries)+1, cause))
+			}
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		f.Run.IncrRequests()
 		if err != nil {
-			lastErr = err
-			f.Run.IncrErrors()
+			recordFailure(err)
 			continue
 		}
 		req.Header.Add("Accept-Encoding", "gzip, deflate")
@@ -230,13 +320,11 @@ func (f *Fetcher) DoGetRequest(ctx context.Context, target string, headers map[s
 		}
 		resp, err := f.HTTP.Do(req)
 		if err != nil {
-			lastErr = err
-			f.Run.IncrErrors()
+			recordFailure(err)
 			continue
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			lastErr = fmt.Errorf("invalid HTTP status code %d", resp.StatusCode)
-			f.Run.IncrErrors()
+			recordFailure(fmt.Errorf("invalid HTTP status code %d", resp.StatusCode))
 			if resp.StatusCode == http.StatusTooManyRequests {
 				time.Sleep(60 * time.Second)
 			}
@@ -247,8 +335,7 @@ func (f *Fetcher) DoGetRequest(ctx context.Context, target string, headers map[s
 		if resp.Header.Get("Content-Encoding") == "gzip" {
 			reader, err = gzip.NewReader(resp.Body)
 			if err != nil {
-				lastErr = err
-				f.Run.IncrErrors()
+				recordFailure(err)
 				resp.Body.Close()
 				continue
 			}
@@ -257,8 +344,7 @@ func (f *Fetcher) DoGetRequest(ctx context.Context, target string, headers map[s
 		reader.Close()
 		resp.Body.Close()
 		if err != nil {
-			lastErr = err
-			f.Run.IncrErrors()
+			recordFailure(err)
 			continue
 		}
 		if text := string(body); text != "" {
@@ -269,7 +355,6 @@ func (f *Fetcher) DoGetRequest(ctx context.Context, target string, headers map[s
 	if err := f.Run.CheckErrors(); err != nil {
 		return nil, err
 	}
-	_ = f.Log(ctx, fmt.Sprintf("Maximum retries reached for %s. Error: %v", target, lastErr), true)
 	if lastErr != nil {
 		return nil, lastErr
 	}
@@ -308,17 +393,29 @@ func (f *Fetcher) NewCollector(allowedHosts []string) (*colly.Collector, error) 
 			return nil, fmt.Errorf("configure limit for %s: %w", host, err)
 		}
 	}
+	logger := f.Logger
+	if logger == nil {
+		logger = logging.From(context.Background())
+	}
 	c.OnRequest(func(r *colly.Request) {
 		f.Run.IncrRequests()
-		if f.Config.Debug {
-			log.Printf("Visiting '%s'\n", r.URL)
-		}
+		logger.Debug(context.Background(), fmt.Sprintf("Visiting %s", r.URL.String()))
 	})
 	c.OnResponse(func(_ *colly.Response) { f.Run.ResetErrors() })
-	c.OnError(func(_ *colly.Response, _ error) {
+	c.OnError(func(response *colly.Response, requestErr error) {
 		f.Run.IncrErrors()
 		if err := f.Run.CheckErrors(); err != nil {
-			log.Printf("%v\n", err)
+			target := ""
+			if response != nil && response.Request != nil {
+				target = response.Request.URL.String()
+			}
+			logger.Error(context.Background(), fmt.Sprintf("HTTP error threshold reached while visiting %s: %v", target, err))
+		} else {
+			target := ""
+			if response != nil && response.Request != nil {
+				target = response.Request.URL.String()
+			}
+			logger.Debug(context.Background(), fmt.Sprintf("Request to %s failed: %v", target, requestErr))
 		}
 	})
 	return c, nil

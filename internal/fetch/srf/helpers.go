@@ -20,21 +20,16 @@ package srf
 import (
 	"context"
 	"fmt"
-	"log"
-
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 )
 
 func (s *SRFParser) logError(ctx context.Context, msg string) {
-	if err := s.Fetcher.Log(ctx, msg, true); err != nil {
-		log.Printf("event log: %v", err)
-	}
+	s.Fetcher.ReportFailure(ctx, msg)
 }
 
 func (s *SRFParser) logInfo(ctx context.Context, msg string) {
-	if err := s.Fetcher.Log(ctx, msg, false); err != nil {
-		log.Printf("event log: %v", err)
-	}
+	logging.From(ctx).Info(ctx, msg)
 }
 
 func (s *SRFParser) saveProgramEntry(ctx context.Context, entry *model.ProgramEntry) {

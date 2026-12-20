@@ -106,11 +106,15 @@ type ImageLink struct {
 	ProgramEntryID uint   `gorm:"index" json:"program_entry_id"`
 }
 
-// LogEntry used to store parsing errors
+// LogEntry is one entry of the append-only event log.
 type LogEntry struct {
 	BaseModel
 
-	Message string `gorm:"size:1536" json:"message"`
+	Level      string `gorm:"size:16;index" json:"level"`
+	Component  string `gorm:"size:32;index" json:"component"`
+	Source     string `gorm:"size:32;index" json:"source"`
+	FetchRunID string `gorm:"size:40;index" json:"fetch_run_id"`
+	Message    string `gorm:"size:1536" json:"message"`
 }
 
 // Settings used to store values

@@ -165,3 +165,50 @@ func TestParseSearchTimeRangeCappedDefault(t *testing.T) {
 		t.Fatalf("default range must be capped at %d days, got %s - %s", searchMaxTimeRangeDays, from, to)
 	}
 }
+
+func TestGetLogEntriesHandlerFiltersContext(t *testing.T) {
+	s := newTestServer(t)
+	entries := []model.LogEntry{
+		{Level: "info", Component: "fetch", Source: "ARD", FetchRunID: "run-1", Message: "ard started"},
+		{Level: "error", Component: "fetch", Source: "ZDF", FetchRunID: "run-1", Message: "zdf failed"},
+		{Level: "info", Component: "overlap", Source: "", FetchRunID: "run-1", Message: "overlap finished"},
+		{Level: "info", Component: "fetch", Source: "ARD", FetchRunID: "run-2", Message: "second run"},
+		{Message: "legacy entry"},
+	}
+	for i := range entries {
+		if err := s.Store.DB.Create(&entries[i]).Error; err != nil {
+			t.Fatalf("create log entry: %v", err)
+		}
+	}
+	cases := []struct {
+		query string
+		want  int
+	}{
+		{"?level=error", 1},
+		{"?component=overlap", 1},
+		{"?source=ARD", 2},
+		{"?fetch_run_id=run-1", 3},
+		{"?component=fetch&source=ARD&fetch_run_id=run-1", 1},
+	}
+	for _, tc := range cases {
+		response := performGet(s, "/api/v2/log"+tc.query, s.getLogEntriesHandler)
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", tc.query, response.Code)
+		}
+		var page LogEntriesResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+			t.Fatalf("%s: decode response: %v", tc.query, err)
+		}
+		if page.EntryCount != int64(tc.want) || page.Size != int64(tc.want) {
+			t.Fatalf("%s: expected %d filtered entries, got count=%d size=%d", tc.query, tc.want, page.EntryCount, page.Size)
+		}
+	}
+	response := performGet(s, "/api/v2/log?level=info&source=ARD", s.getLogEntriesHandler)
+	var page LogEntriesResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(*page.Elements) != 2 || (*page.Elements)[0].FetchRunID != "run-2" {
+		t.Fatalf("expected filtered entries newest first with context fields, got %+v", page.Elements)
+	}
+}

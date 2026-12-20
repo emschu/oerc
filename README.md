@@ -92,7 +92,7 @@ USAGE:
    oerc [global options] command [command options]
 
 VERSION:
-   0.28.0, License: AGPLv3, https://github.com/emschu/oerc
+   0.27.0, License: AGPLv3, https://github.com/emschu/oerc
 
 DESCRIPTION:
    Fetch, view and search TV program data of public-law stations in Germany, Switzerland and Austria
@@ -168,7 +168,6 @@ AccessControlAllowOrigin: "http://127.0.0.1:8080"
 
 Additional configuration options that are available:
 - `Debug: true/false` - Enable debug logging
-- `ProfilingEnabled: true/false` - Enable performance profiling
 
 ## Usage
 

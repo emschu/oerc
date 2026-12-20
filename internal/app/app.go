@@ -21,8 +21,9 @@ package app
 import (
 	"context"
 	"fmt"
-	"log"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/emschu/oerc/internal/config"
@@ -31,6 +32,7 @@ import (
 	"github.com/emschu/oerc/internal/fetch/orf"
 	"github.com/emschu/oerc/internal/fetch/srf"
 	"github.com/emschu/oerc/internal/fetch/zdf"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/overlap"
 	"github.com/emschu/oerc/internal/search"
 	"github.com/emschu/oerc/internal/store"
@@ -43,6 +45,7 @@ type App struct {
 	Config  config.AppConfig
 	Store   *store.Store
 	Fetcher *fetch.Fetcher
+	Logger  *logging.Logger
 }
 
 // New opens the database, migrates it and prepares the fetch pipeline.
@@ -60,7 +63,13 @@ func New(cfg config.AppConfig) (*App, error) {
 		s.Close()
 		return nil, err
 	}
-	return &App{Config: cfg, Store: s, Fetcher: f}, nil
+	level := logging.LevelInfo
+	if cfg.Debug {
+		level = logging.LevelDebug
+	}
+	logger := logging.New(logging.Options{Writer: os.Stderr, Level: level, Sink: s})
+	f.Logger = logger.With(logging.Fields{Component: "fetch"})
+	return &App{Config: cfg, Store: s, Fetcher: f, Logger: logger}, nil
 }
 
 // Close releases the database connection.
@@ -87,17 +96,29 @@ func (a *App) sources() []fetch.Source {
 // Fetch imports the default window and refreshes the overlap state.
 func (a *App) Fetch(ctx context.Context) error {
 	started := time.Now()
-	log.Println("Starting fetch process")
+	runID := logging.NewRunID()
+	runLogger := a.Logger.With(logging.Fields{Component: "fetch", RunID: runID})
+	ctx = logging.WithLogger(ctx, runLogger)
+	a.Fetcher.Run = fetch.NewFetchRun()
+	sources := a.sources()
+	window := fetch.NewDefaultWindow(a.Config)
+	runLogger.Info(ctx, fmt.Sprintf(
+		"Fetch run started: mode=default window=%s sources=%s program_items=%t tv_shows=%t force_update=%t",
+		describeWindow(window), describeSources(sources),
+		a.Config.EnableProgramEntryCollection, a.Config.EnableTVShowCollection, a.Config.ForceUpdate))
 	if err := a.Fetcher.ConnectivityCheck(ctx); err != nil {
-		return err
+		return logAndMark(runLogger, ctx, "Connectivity check failed", err)
 	}
-	if err := a.Fetcher.FetchAll(ctx, a.sources(), fetch.NewDefaultWindow(a.Config)); err != nil {
-		return err
+	if err := a.Fetcher.FetchAll(ctx, sources, window); err != nil {
+		return logAndMark(runLogger, ctx, "Fetch run failed", err)
 	}
 	if err := a.FindOverlaps(ctx, fetch.NewDefaultWindowPadded(a.Config, 1)); err != nil {
 		return err
 	}
-	return a.FinishFetch(ctx, started, nil, nil)
+	if err := a.FinishFetch(ctx, started, nil, nil); err != nil {
+		return logAndMark(runLogger, ctx, "Fetch run could not be finalised", err)
+	}
+	return nil
 }
 
 // FetchRange imports an explicit window and refreshes the overlap state.
@@ -106,42 +127,103 @@ func (a *App) FetchRange(ctx context.Context, start, end time.Time) error {
 		return fmt.Errorf("invalid date range: start is after end")
 	}
 	started := time.Now()
-	log.Println("Starting fetch-range process")
+	runID := logging.NewRunID()
+	runLogger := a.Logger.With(logging.Fields{Component: "fetch", RunID: runID})
+	ctx = logging.WithLogger(ctx, runLogger)
+	a.Fetcher.Run = fetch.NewFetchRun()
+	sources := a.sources()
+	window := fetch.NewSpecificWindow(start, end)
+	runLogger.Info(ctx, fmt.Sprintf(
+		"Fetch run started: mode=range window=%s sources=%s program_items=%t tv_shows=%t force_update=%t",
+		describeWindow(window), describeSources(sources),
+		a.Config.EnableProgramEntryCollection, a.Config.EnableTVShowCollection, a.Config.ForceUpdate))
 	if err := a.Fetcher.ConnectivityCheck(ctx); err != nil {
-		return err
+		return logAndMark(runLogger, ctx, "Connectivity check failed", err)
 	}
-	if err := a.Fetcher.FetchAll(ctx, a.sources(), fetch.NewSpecificWindow(start, end)); err != nil {
-		return err
+	if err := a.Fetcher.FetchAll(ctx, sources, window); err != nil {
+		return logAndMark(runLogger, ctx, "Fetch run failed", err)
 	}
 	if err := a.FindOverlaps(ctx, fetch.NewSpecificWindowPadded(start, end, 1)); err != nil {
 		return err
 	}
-	return a.FinishFetch(ctx, started, &start, &end)
+	if err := a.FinishFetch(ctx, started, &start, &end); err != nil {
+		return logAndMark(runLogger, ctx, "Fetch run could not be finalised", err)
+	}
+	return nil
+}
+
+func logAndMark(logger *logging.Logger, ctx context.Context, prefix string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if logging.IsLogged(err) {
+		return err
+	}
+	logger.Error(ctx, fmt.Sprintf("%s: %v", prefix, err))
+	return logging.MarkLogged(err)
+}
+
+func describeWindow(window fetch.Window) string {
+	dates := window.Dates()
+	if dates == nil || len(*dates) == 0 {
+		return "no dates"
+	}
+	all := *dates
+	return fmt.Sprintf("%s to %s (%d days)",
+		all[0].Format("2006-01-02"), all[len(all)-1].Format("2006-01-02"), len(all))
+}
+
+func describeSources(sources []fetch.Source) string {
+	keys := make([]string, 0, len(sources))
+	for _, source := range sources {
+		keys = append(keys, source.Key)
+	}
+	if len(keys) == 0 {
+		return "none"
+	}
+	return strings.Join(keys, ",")
 }
 
 // FindOverlaps recalculates overlaps for a window.
 func (a *App) FindOverlaps(ctx context.Context, window fetch.Window) error {
-	return overlap.FindOverlaps(ctx, a.Store, a.Config, window)
+	ctx, logger := a.withOverlapLogger(ctx)
+	if err := overlap.FindOverlaps(ctx, a.Store, a.Config, window); err != nil {
+		return logAndMark(logger, ctx, "Overlap check failed", err)
+	}
+	return nil
 }
 
 // FindOverlapsGlobal recalculates overlaps for the whole database.
 func (a *App) FindOverlapsGlobal(ctx context.Context) error {
-	return overlap.FindOverlapsGlobal(ctx, a.Store, a.Config)
+	ctx, logger := a.withOverlapLogger(ctx)
+	if err := overlap.FindOverlapsGlobal(ctx, a.Store, a.Config); err != nil {
+		return logAndMark(logger, ctx, "Global overlap check failed", err)
+	}
+	return nil
+}
+
+func (a *App) withOverlapLogger(ctx context.Context) (context.Context, *logging.Logger) {
+	existing := logging.FieldsFrom(ctx)
+	logger := a.Logger.With(logging.Fields{Component: "overlap", RunID: existing.RunID})
+	return logging.WithLogger(ctx, logger), logger
 }
 
 // Search creates recommendations from the configured keywords.
 func (a *App) Search(ctx context.Context) error {
 	started := time.Now()
+	logger := a.Logger.With(logging.Fields{Component: "search"})
+	ctx = logging.WithLogger(ctx, logger)
+	logger.Info(ctx, fmt.Sprintf("Search started for the next %d days", a.Config.SearchDaysInFuture))
 	if err := search.SearchProgram(ctx, a.Store, a.Config); err != nil {
-		return err
+		return logAndMark(logger, ctx, "Search failed", err)
 	}
 	if err := a.Store.RefreshMaterializedView(ctx); err != nil {
-		return err
+		return logAndMark(logger, ctx, "Search could not refresh the status view", err)
 	}
 	if err := a.Store.SetSetting(ctx, store.SettingKeyLastSearch, started.Format(time.RFC3339)); err != nil {
-		return err
+		return logAndMark(logger, ctx, "Search could not store its completion time", err)
 	}
-	log.Printf("Duration: %.2f Seconds, %.2f Minutes\n", time.Since(started).Seconds(), time.Since(started).Minutes())
+	logger.Info(ctx, fmt.Sprintf("Search finished in %s", time.Since(started).Round(time.Millisecond)))
 	return nil
 }
 
@@ -166,15 +248,21 @@ func (a *App) FinishFetch(ctx context.Context, started time.Time, start, end *ti
 		strconv.FormatUint(previous+counters.TotalRequests.Load(), 10)); err != nil {
 		return err
 	}
+	logger := logging.From(ctx)
 	if start != nil && end != nil {
-		log.Printf("Fetched date range: %s to %s", start.Format("2006-01-02"), end.Format("2006-01-02"))
+		logger.Info(ctx, fmt.Sprintf("Fetched date range: %s to %s",
+			start.Format("2006-01-02"), end.Format("2006-01-02")))
 	}
-	log.Printf("HTTP request counter of this fetch process: %d\n", counters.TotalRequests.Load())
-	log.Printf("Duration: %.2f Seconds, %.2f Minutes\n", time.Since(started).Seconds(), time.Since(started).Minutes())
-	log.Printf("Created program items: %d. Updated: %d. Skipped: %d ",
-		counters.TotalCreatedPE.Load(), counters.TotalUpdatedPE.Load(), counters.TotalSkippedPE.Load())
-	log.Printf("Created tv shows: %d. Updated: %d.", counters.TotalCreatedTVS.Load(), counters.TotalUpdatedTVS.Load())
-	return a.Store.RefreshMaterializedView(ctx)
+	logger.Info(ctx, fmt.Sprintf(
+		"Fetch run finished in %s: program items created=%d updated=%d skipped=%d; TV shows created=%d updated=%d; requests=%d; failures=%d",
+		time.Since(started).Round(time.Millisecond),
+		counters.TotalCreatedPE.Load(), counters.TotalUpdatedPE.Load(), counters.TotalSkippedPE.Load(),
+		counters.TotalCreatedTVS.Load(), counters.TotalUpdatedTVS.Load(),
+		counters.TotalRequests.Load(), counters.Snapshot().Failures))
+	if err := a.Store.RefreshMaterializedView(ctx); err != nil {
+		return logAndMark(logger, ctx, "Fetch run could not refresh the status view", err)
+	}
+	return nil
 }
 
 // SetupView creates the status view.

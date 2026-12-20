@@ -4,6 +4,11 @@
 - New project structure
 - API: add time range (`from`, `to`) and `channel_id` filter to the `/search` endpoint
 - Add a human-readable API documentation (`docs/API.md`) and link it from the README
+- UI: Make top bar sticky and table fits window height
+- UI: Make "... More" handling more robust
+- UI: Add a new status section
+- UI: Add time-range selector to search
+- Revamp application logging
 
 ## 0.26.0 - 2026/11/08
 - Fix wrong date formatting in SRF integration

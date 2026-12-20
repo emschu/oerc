@@ -21,7 +21,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/url"
 	"regexp"
 	"sync"
@@ -31,6 +30,7 @@ import (
 	"github.com/alitto/pond"
 
 	"github.com/emschu/oerc/internal/fetch"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 )
 
@@ -66,10 +66,6 @@ func (z *ZDFParser) PreProcess(ctx context.Context) bool {
 		return false
 	}
 	z.zdfAPIKey = string(decodedBytes)
-	if z.Fetcher.Config.Debug {
-		log.Printf("Using ZDF API key: %s\n", z.zdfAPIKey)
-	}
-
 	z.ParallelWorkersCount = 3
 	return true
 }
@@ -88,13 +84,10 @@ func (z *ZDFParser) HandleDay(ctx context.Context, channel model.Channel, day ti
 		url.QueryEscape(startDateStr),
 		url.QueryEscape(endDateStr),
 	)
-	if z.Fetcher.Config.Debug {
-		log.Printf("Visit: %s\n", apiURL)
-	}
+	logging.From(ctx).Debug(ctx, fmt.Sprintf("Visiting ZDF broadcast list %s", apiURL))
 
 	zdfProgramRequest, apiErr := z.doZDFApiBroadcastRequest(ctx, apiURL)
 	if apiErr != nil {
-		log.Printf("Error fetching broadcast: %v\n", apiErr)
 		return
 	}
 
@@ -157,7 +150,7 @@ func (z *ZDFParser) HandleDay(ctx context.Context, channel model.Channel, day ti
 			programEntry.Title += " - " + subTitle
 		}
 
-		programEntry.Description = model.TrimAndSanitizeString(broadcast.Text)
+		programEntry.Description = model.TrimAndSanitizeStringWithNewLines(broadcast.Text)
 		programEntry.Channel = channel
 		programEntry.ChannelFamily = z.ChannelFamily
 
@@ -168,7 +161,7 @@ func (z *ZDFParser) HandleDay(ctx context.Context, channel model.Channel, day ti
 		programEntry.Homepage = programItemAPIUrl
 		apiResponse, apiErr := z.doZDFApiProgramItemRequest(ctx, programItemAPIUrl)
 		if apiErr != nil {
-			log.Printf("Problem fetching zdf api program item data: '%s'\n", programItemAPIUrl)
+			return
 		} else {
 			if len(apiResponse.Category) > 0 {
 				programEntry.ConsiderTagExists(&apiResponse.Category)
@@ -232,7 +225,6 @@ func (z *ZDFParser) doZDFApiBroadcastRequest(ctx context.Context, apiURL string)
 	if resp == nil || err != nil {
 		errMsg := fmt.Sprintf("Problem fetching URL '%s' with error '%v'", apiURL, err)
 		z.logError(ctx, errMsg)
-		log.Println(errMsg)
 		return nil, err
 	}
 	var response zdfBroadcastResponse
@@ -240,7 +232,6 @@ func (z *ZDFParser) doZDFApiBroadcastRequest(ctx context.Context, apiURL string)
 	if jsonErr != nil {
 		errMsg := fmt.Sprintf("Invalid json format in zdf api response. url: '%s'", apiURL)
 		z.logError(ctx, errMsg)
-		log.Println(errMsg)
 		return nil, jsonErr
 	}
 	return &response, nil
@@ -252,7 +243,6 @@ func (z *ZDFParser) doZDFApiProgramItemRequest(ctx context.Context, apiURL strin
 	if resp == nil || err != nil {
 		errMsg := fmt.Sprintf("Problem fetching URL '%s' with error '%v'", apiURL, err)
 		z.logError(ctx, errMsg)
-		log.Println(errMsg)
 		return nil, err
 	}
 	var response zdfProgramItemResponse
@@ -260,7 +250,6 @@ func (z *ZDFParser) doZDFApiProgramItemRequest(ctx context.Context, apiURL strin
 	if jsonErr != nil {
 		errMsg := fmt.Sprintf("Invalid json format: %s", jsonErr.Error())
 		z.logError(ctx, errMsg)
-		log.Println(errMsg)
 		return nil, jsonErr
 	}
 	return &response, nil
@@ -269,15 +258,13 @@ func (z *ZDFParser) doZDFApiProgramItemRequest(ctx context.Context, apiURL strin
 // fetchTvShows method to fetch zdf tv shows
 func (z *ZDFParser) FetchTVShows(ctx context.Context) {
 	if !z.Fetcher.Config.EnableTVShowCollection || z.Fetcher.IsRecentlyFetched() {
-		z.LogRecentFetch("Skip update of zdf tv shows")
+		z.LogRecentFetch(ctx, "Skip update of ZDF TV shows")
 		return
 	}
 	var tvShowGroups = []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "0+-+9"}
 
 	// fetch all links to tv shows
-	if z.Fetcher.Config.Debug {
-		log.Printf("Collecting zdf tv shows ...\n")
-	}
+	logging.From(ctx).Debug(ctx, "Collecting ZDF TV shows")
 	var tvShowLinks = make([]string, 0)
 	for _, group := range tvShowGroups {
 		apiURL := fmt.Sprintf("%s/sendungen-a-z?group=%s", zdfHost, group)
@@ -296,9 +283,7 @@ func (z *ZDFParser) FetchTVShows(ctx context.Context) {
 	}
 
 	// and now process them
-	if z.Fetcher.Config.Debug {
-		log.Printf("Processing %d zdf tv shows ...\n", len(tvShowLinks))
-	}
+	logging.From(ctx).Debug(ctx, fmt.Sprintf("Processing %d ZDF TV shows", len(tvShowLinks)))
 
 	pool := pond.New(4, 100, fetch.WorkerPoolIdleTimeout())
 	for _, singleTvShowPage := range tvShowLinks {

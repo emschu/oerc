@@ -15,22 +15,6 @@
 // License along with this program.
 // If not, see <https://www.gnu.org/licenses/>.
 
-// oerc, alias oer-collector
-// Copyright (C) 2021-2026 emschu[aet]mailbox.org
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as
-// published by the Free Software Foundation, either app.Version 3 of the
-// License, or (at your option) any later app.Version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public
-// License along with this program.
-// If not, see <https://www.gnu.org/licenses/>.
 package server
 
 // this file contains all HTTP JSON API methods for the gin server implementation of this project
@@ -38,7 +22,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -46,6 +29,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/emschu/oerc/internal/app"
 	"github.com/emschu/oerc/internal/model"
@@ -61,7 +45,7 @@ const searchMaxTimeRangeDays = 21
 func (s *Server) respondWithProgramOfWeb(c *gin.Context, start *time.Time, end *time.Time, channel *model.Channel) {
 	response, err := s.getProgramOfWeb(c.Request.Context(), start, end, channel)
 	if err != nil || response == nil {
-		log.Printf("error fetching program items: %v\n", err)
+		s.logger().Error(c.Request.Context(), fmt.Sprintf("Could not serve program items: %v", err))
 		c.JSON(http.StatusInternalServerError, Error{Status: "500", Message: "Internal server error"})
 		return
 	}
@@ -117,7 +101,7 @@ func (s *Server) getTvShows(ctx context.Context) *[]model.TvShow {
 	var tvShows []model.TvShow
 	result := db.Model(&model.TvShow{}).Preload("ChannelFamily").Find(&tvShows)
 	if result.Error != nil {
-		log.Printf("error fetching tv shows: %v", result.Error)
+		s.logger().Error(ctx, fmt.Sprintf("Could not fetch TV shows: %v", result.Error))
 		return nil
 	}
 	return &tvShows
@@ -335,7 +319,7 @@ func (s *Server) isChannelValid(c *gin.Context, cid string, acceptZero bool) (*m
 func (s *Server) getStatusHandler(c *gin.Context) {
 	response, err := s.getStatusResponse(c.Request.Context())
 	if err != nil || response == nil {
-		log.Printf("error fetching status response: %v\n", err)
+		s.logger().Error(c.Request.Context(), fmt.Sprintf("Could not build status response: %v", err))
 		c.JSON(http.StatusInternalServerError, Error{Status: "500", Message: "Internal server error"})
 		return
 	}
@@ -367,7 +351,7 @@ func (s *Server) getStatusResponse(ctx context.Context) (*StatusResponse, error)
 
 	statusViewQueryErr := db.Model(store.StatusInfoModel{}).Find(&statusInfoModel)
 	if statusViewQueryErr.Error != nil {
-		log.Printf("ERROR fetching information from status info table: %s", statusViewQueryErr.Error.Error())
+		s.logger().Error(ctx, fmt.Sprintf("Could not read status information: %v", statusViewQueryErr.Error))
 	}
 
 	var response = StatusResponse{
@@ -395,7 +379,7 @@ func (s *Server) getTvShowResponse(c *gin.Context) *[]model.TvShow {
 func (s *Server) getChannelsHandler(c *gin.Context) {
 	channels, err := s.getChannels(c.Request.Context())
 	if err != nil || channels == nil {
-		log.Printf("error fetching channels: %v\n", err)
+		s.logger().Error(c.Request.Context(), fmt.Sprintf("Could not fetch channels: %v", err))
 		c.JSON(http.StatusInternalServerError, Error{Status: "500", Message: "Internal server error"})
 		return
 	}
@@ -421,7 +405,7 @@ func (s *Server) putChannelsHandler(c *gin.Context) {
 
 	updatedChannels, err := s.getChannels(c.Request.Context())
 	if err != nil || updatedChannels == nil {
-		log.Printf("error fetching channels: %v\n", err)
+		s.logger().Error(c.Request.Context(), fmt.Sprintf("Could not fetch channels: %v", err))
 		c.JSON(http.StatusInternalServerError, Error{Status: "500", Message: "Internal server error"})
 		return
 	}
@@ -436,12 +420,28 @@ func (s *Server) getLogEntriesHandler(context *gin.Context) {
 	}
 
 	db := s.Store.DB.WithContext(context.Request.Context())
+	filtered := func() *gorm.DB {
+		query := db.Model(&model.LogEntry{})
+		if level := strings.ToLower(strings.TrimSpace(context.Query("level"))); level != "" {
+			query = query.Where("level = ?", level)
+		}
+		if component := strings.TrimSpace(context.Query("component")); component != "" {
+			query = query.Where("component = ?", component)
+		}
+		if source := strings.TrimSpace(context.Query("source")); source != "" {
+			query = query.Where("source = ?", source)
+		}
+		if runID := strings.TrimSpace(context.Query("fetch_run_id")); runID != "" {
+			query = query.Where("fetch_run_id = ?", runID)
+		}
+		return query
+	}
 	var logEntryList []model.LogEntry
 	var entryCount, pageCount, pageSize int64
-	db.Model(&model.LogEntry{}).Count(&entryCount)
+	filtered().Count(&entryCount)
 	pageSize = 250
 	pageCount = int64(math.Ceil(float64(entryCount) / float64(pageSize)))
-	db.Model(&model.LogEntry{}).Offset(int(page * pageSize)).Limit(int(pageSize)).Order("id desc").Find(&logEntryList)
+	filtered().Offset(int(page * pageSize)).Limit(int(pageSize)).Order("id desc").Find(&logEntryList)
 	context.JSON(
 		http.StatusOK,
 		LogEntriesResponse{
@@ -530,7 +530,7 @@ func (s *Server) getRecommendationsHandler(context *gin.Context) {
 
 	recommendationList, err := s.getRecommendationsAt(context.Request.Context(), from, int(limit), int(offset))
 	if err != nil {
-		log.Printf("error fetching recommendations: %v\n", err)
+		s.logger().Error(context.Request.Context(), fmt.Sprintf("Could not fetch recommendations: %v", err))
 		context.JSON(http.StatusInternalServerError, Error{Status: "500", Message: "Internal server error"})
 		return
 	}
@@ -647,7 +647,7 @@ func (s *Server) getSearchHandler(context *gin.Context) {
 
 	programEntryList, err := s.getSearchResults(context.Request.Context(), queryStr, from, to, channel, int(limit), int(offset))
 	if err != nil {
-		log.Printf("error searching program entries: %v\n", err)
+		s.logger().Error(context.Request.Context(), fmt.Sprintf("Could not search program entries: %v", err))
 		context.JSON(http.StatusInternalServerError, Error{Status: "500", Message: "Internal server error"})
 		return
 	}

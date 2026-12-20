@@ -20,12 +20,12 @@ package fetch
 import (
 	"context"
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/alitto/pond"
 	"gorm.io/gorm"
 
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 )
 
@@ -53,58 +53,104 @@ type ParserInterface interface {
 }
 
 // Fetch orchestrates one Source import using the supplied parser strategy.
-func (p *Parser) Fetch(ctx context.Context, parser ParserInterface) error {
+func (p *Parser) Fetch(ctx context.Context, parser ParserInterface) (err error) {
+	sourceLogger := logging.From(ctx).With(logging.Fields{Source: p.ChannelFamilyKey})
+	ctx = logging.WithLogger(ctx, sourceLogger)
 	if parser == nil {
-		return fmt.Errorf("no parser supplied for %s", p.ChannelFamilyKey)
+		return p.failBeforeStart(ctx, fmt.Errorf("no parser supplied for %s", p.ChannelFamilyKey))
 	}
 	if p.Fetcher == nil {
-		return fmt.Errorf("no fetcher supplied for %s", p.ChannelFamilyKey)
+		return p.failBeforeStart(ctx, fmt.Errorf("no fetcher supplied for %s", p.ChannelFamilyKey))
 	}
 	if p.DB == nil {
-		return fmt.Errorf("no database supplied for %s", p.ChannelFamilyKey)
+		return p.failBeforeStart(ctx, fmt.Errorf("no database supplied for %s", p.ChannelFamilyKey))
+	}
+	if p.Fetcher.Run == nil {
+		p.Fetcher.Run = NewFetchRun()
 	}
 	family := model.GetChannelFamily(p.DB, p.ChannelFamilyKey)
 	if family == nil || family.ID == 0 {
-		return fmt.Errorf("channel family %q not found", p.ChannelFamilyKey)
+		return p.failBeforeStart(ctx, fmt.Errorf("channel family %q not found", p.ChannelFamilyKey))
 	}
 	p.ChannelFamily = *family
+	if p.Window == nil {
+		return p.failBeforeStart(ctx, fmt.Errorf("no fetch window supplied for %s", p.ChannelFamilyKey))
+	}
+	days := *p.Window.Dates()
+	channels := model.GetChannelsOfFamily(p.DB, family)
 
-	if !parser.PreProcess(ctx) {
+	started := time.Now()
+	before := p.Fetcher.Run.Counters.Snapshot()
+	sourceLogger.Info(ctx, fmt.Sprintf("Fetching %d channels over %d days (%s)",
+		len(channels), len(days), formatDateBounds(days)))
+	defer func() {
+		p.Fetcher.FlushFailureSummary(ctx)
+		delta := p.Fetcher.Run.Counters.Snapshot().Since(before)
+		if err != nil {
+			sourceLogger.Error(ctx, fmt.Sprintf(
+				"Source fetch failed after %s: %v (%s)",
+				time.Since(started).Round(time.Millisecond), err, formatCounterSummary(delta)))
+			err = logging.MarkLogged(err)
+			return
+		}
+		summary := fmt.Sprintf("Source fetch finished in %s: %s",
+			time.Since(started).Round(time.Millisecond), formatCounterSummary(delta))
+		if delta.Failures > 0 {
+			sourceLogger.Warn(ctx, summary)
+		} else {
+			sourceLogger.Info(ctx, summary)
+		}
+	}()
+
+	if !parser.PreProcess(withPhase(ctx, "preprocess")) {
 		return fmt.Errorf("parser %s is not ready to start", p.ChannelFamilyKey)
 	}
 	if p.Fetcher.Config.EnableTVShowCollection {
-		parser.FetchTVShows(ctx)
+		parser.FetchTVShows(withPhase(ctx, "tv_shows"))
 	}
-	if p.Window == nil {
-		return fmt.Errorf("no fetch window supplied for %s", p.ChannelFamilyKey)
-	}
-	days := *p.Window.Dates()
-
 	if p.Fetcher.Config.EnableProgramEntryCollection {
+		programCtx := withPhase(ctx, "program_items")
 		pool := pond.New(p.ParallelWorkersCount, 100, WorkerPoolIdleTimeout(), pond.PanicHandler(func(v any) {
-			log.Printf("Problem with goroutine pool: %v\n", v)
+			p.Fetcher.ReportFailure(programCtx, fmt.Sprintf("Worker pool panic: %v", v))
 		}))
-		for _, channel := range model.GetChannelsOfFamily(p.DB, family) {
+		for _, channel := range channels {
 			for _, day := range days {
 				chn, dayToFetch := channel, day
-				ok, err := parser.IsDateValidToFetch(&dayToFetch)
-				if err != nil {
-					return err
+				ok, dateErr := parser.IsDateValidToFetch(&dayToFetch)
+				if dateErr != nil {
+					return fmt.Errorf("validate date %s of channel #%d: %w",
+						dayToFetch.Format("2006-01-02"), chn.ID, dateErr)
 				}
 				if ok {
-					pool.Submit(func() { parser.HandleDay(ctx, chn, dayToFetch) })
-				} else if p.Fetcher.Config.Debug {
-					log.Printf("Skipping date '%s' of channel #%d\n", dayToFetch.Format("2006-01-02"), chn.ID)
+					pool.Submit(func() { parser.HandleDay(programCtx, chn, dayToFetch) })
+				} else {
+					sourceLogger.Debug(programCtx, fmt.Sprintf("Skipping date %s of channel #%d",
+						dayToFetch.Format("2006-01-02"), chn.ID))
 				}
 			}
 		}
 		pool.StopAndWait()
-		parser.PostProcess(ctx)
-	}
-	if p.Fetcher.Config.Debug {
-		log.Printf("%s parsed successfully\n", p.ChannelFamilyKey)
+		parser.PostProcess(withPhase(ctx, "postprocess"))
 	}
 	return nil
+}
+
+func (p *Parser) failBeforeStart(ctx context.Context, err error) error {
+	logging.From(ctx).Error(ctx, fmt.Sprintf("Source fetch failed: %v", err))
+	return logging.MarkLogged(err)
+}
+
+func formatCounterSummary(counters CounterSnapshot) string {
+	return fmt.Sprintf("program items created=%d updated=%d skipped=%d; TV shows created=%d updated=%d; requests=%d; failures=%d",
+		counters.CreatedPE, counters.UpdatedPE, counters.SkippedPE,
+		counters.CreatedTVS, counters.UpdatedTVS, counters.Requests, counters.Failures)
+}
+
+func formatDateBounds(days []time.Time) string {
+	if len(days) == 0 {
+		return "no dates"
+	}
+	return days[0].Format("2006-01-02") + " to " + days[len(days)-1].Format("2006-01-02")
 }
 
 // IsMoreThanXDaysInFuture reports whether a day lies too far ahead.
@@ -126,8 +172,9 @@ func (p *Parser) IsMoreThanXDaysInPast(day *time.Time, days uint) bool {
 }
 
 // LogRecentFetch records why a fetch was skipped.
-func (p *Parser) LogRecentFetch(customMessage string) {
+func (p *Parser) LogRecentFetch(ctx context.Context, customMessage string) {
 	next := p.Fetcher.GetTimeOfNextUpdate()
-	log.Printf("%s, due to recent fetch. Next regular fetch will be at: %s. "+
-		"Use 'forceUpdate' = true to ignore this.", customMessage, next.Format(time.RFC822))
+	logging.From(ctx).Info(ctx, fmt.Sprintf(
+		"%s because of a recent fetch; next regular fetch is at %s (set forceUpdate to override)",
+		customMessage, next.Format(time.RFC822)))
 }

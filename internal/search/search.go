@@ -22,7 +22,6 @@ package search
 import (
 	"context"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"time"
@@ -30,6 +29,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/emschu/oerc/internal/config"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 	"github.com/emschu/oerc/internal/store"
 )
@@ -75,8 +75,9 @@ func SearchProgram(ctx context.Context, s *store.Store, cfg config.AppConfig) er
 		}
 	}
 
-	log.Printf("Found %v search results in tv program of today + %d days. Searched in %d program entries.\n",
-		len(matches), cfg.SearchDaysInFuture, len(*response)-skipped)
+	logging.From(ctx).Info(ctx, fmt.Sprintf(
+		"Found %d search results in the program of today + %d days; searched %d program items",
+		len(matches), cfg.SearchDaysInFuture, len(*response)-skipped))
 	return nil
 }
 
@@ -113,7 +114,7 @@ func GetExcludedChannels(ctx context.Context, db *gorm.DB, cfg config.AppConfig)
 		case err != nil && err != gorm.ErrRecordNotFound:
 			return nil, fmt.Errorf("find skipped channel %s: %w", name, err)
 		case channel.ID == 0:
-			log.Printf("Problem with channel name '%s'. Could not find it in database. Skipping this entry.\n", name)
+			logging.From(ctx).Warn(ctx, fmt.Sprintf("Skipping unknown search-skip channel %q", name))
 		default:
 			ids = append(ids, channel.ID)
 		}

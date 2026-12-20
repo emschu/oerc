@@ -19,7 +19,6 @@ package orf
 import (
 	"context"
 	"fmt"
-	"log"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -30,6 +29,7 @@ import (
 	"github.com/gocolly/colly/v2"
 
 	"github.com/emschu/oerc/internal/fetch"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 )
 
@@ -65,7 +65,7 @@ func (o *ORFParser) PreProcess(ctx context.Context) bool {
 // fetchTvShow: This method checks all the tv shows
 func (o *ORFParser) FetchTVShows(ctx context.Context) {
 	if !o.Fetcher.Config.EnableTVShowCollection || o.Fetcher.IsRecentlyFetched() {
-		o.LogRecentFetch("Skip update of orf tv shows")
+		o.LogRecentFetch(ctx, "Skip update of ORF TV shows")
 		return
 	}
 
@@ -178,17 +178,17 @@ func (o *ORFParser) HandleDay(ctx context.Context, channel model.Channel, day ti
 		detailLink := element.DOM.Find("div.series-title a")
 		startTimeStr := model.TrimAndSanitizeString(element.Attr("data-start-time"))
 		endTimeStr := model.TrimAndSanitizeString(element.Attr("data-end-time"))
-		description := model.TrimAndSanitizeString(element.DOM.Find("div.meta-data").Text())
+		description := model.TrimAndSanitizeStringWithNewLines(element.DOM.Find("div.meta-data").Text())
 
 		if len(subTitle) > 0 {
 			title += " - " + subTitle
 		}
 		if title == "" {
-			log.Printf("title empty, skip entry")
+			logging.From(ctx).Warn(ctx, "Skipping ORF program item with empty title")
 			return
 		}
 		if startTimeStr == "" || endTimeStr == "" {
-			log.Printf("starttime or enddatetime empty, skipping entry")
+			logging.From(ctx).Warn(ctx, fmt.Sprintf("Skipping ORF program item %q with missing start or end time", title))
 			return
 		}
 

@@ -48,6 +48,13 @@ func TrimAndSanitizeString(rawString string) string {
 	return strings.TrimSpace(res)
 }
 
+func TrimAndSanitizeStringWithNewLines(rawString string) string {
+	res := tabMatcher.ReplaceAllString(rawString, "")
+	res = wsMatcher.ReplaceAllString(res, " ")
+	res = SanitizeContent(&res)
+	return strings.TrimSpace(res)
+}
+
 // BuildHash builds a hash of the given string parts.
 func BuildHash(in []string) string {
 	return fmt.Sprintf("%x", md5.Sum([]byte(strings.Join(in, ":"))))

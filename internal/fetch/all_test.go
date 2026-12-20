@@ -20,11 +20,13 @@ package fetch
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/emschu/oerc/internal/config"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 	"github.com/emschu/oerc/internal/store"
 )
@@ -144,5 +146,79 @@ func TestFetchAllInjectsStateIntoStrategy(t *testing.T) {
 	}
 	if got := recorder.ParallelWorkersCount; got != 2 {
 		t.Errorf("worker count set in PreProcess was lost: got %d, want 2", got)
+	}
+}
+
+type eventRecorder struct {
+	mu     sync.Mutex
+	events []logging.Event
+}
+
+func (r *eventRecorder) AppendEvent(_ context.Context, event logging.Event) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, event)
+	return nil
+}
+
+func (r *eventRecorder) all() []logging.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]logging.Event(nil), r.events...)
+}
+
+func TestFetchAllLogsSourceLifecycleWithRunAndSourceContext(t *testing.T) {
+	cfg := config.AppConfig{
+		DbType: "sqlite", DbHost: filepath.Join(t.TempDir(), "test.sqlite"),
+		TimeZone: "UTC", ServerHost: "[IP_ADDRESS]", ServerPort: 8080,
+	}
+	s, err := store.Open(cfg)
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.Migrate(context.Background()); err != nil {
+		t.Fatalf("migrate test store: %v", err)
+	}
+	sink := &eventRecorder{}
+	logger := logging.New(logging.Options{Sink: sink}).With(logging.Fields{Component: "fetch", RunID: "run-42"})
+	ctx := logging.WithLogger(context.Background(), logger)
+	f := &Fetcher{Config: cfg, Store: s, Run: NewFetchRun()}
+	window := NewSpecificWindow(time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC))
+	if err := f.FetchAll(ctx, []Source{{Key: "ARD", Parser: &recordingParser{}, Workers: 1}}, window); err != nil {
+		t.Fatalf("FetchAll: %v", err)
+	}
+	events := sink.all()
+	if len(events) != 2 {
+		t.Fatalf("expected source start and finish events, got %+v", events)
+	}
+	for _, event := range events {
+		if event.Source != "ARD" || event.RunID != "run-42" || event.Component != "fetch" {
+			t.Fatalf("event lacks source context: %+v", event)
+		}
+	}
+	if events[0].Level != "info" || events[1].Level != "info" {
+		t.Fatalf("expected successful source lifecycle to be info: %+v", events)
+	}
+}
+
+func TestReportFailureCapsSamplesAndLogsAggregate(t *testing.T) {
+	f := &Fetcher{Run: NewFetchRun()}
+	sink := &eventRecorder{}
+	logger := logging.New(logging.Options{Sink: sink}).With(logging.Fields{Component: "fetch", Source: "ZDF", RunID: "run-7"})
+	ctx := logging.WithLogger(withPhase(context.Background(), "program_items"), logger)
+	for i := 0; i < 7; i++ {
+		f.ReportFailure(ctx, "item could not be saved")
+	}
+	f.FlushFailureSummary(ctx)
+	events := sink.all()
+	if len(events) != 6 {
+		t.Fatalf("expected five samples and one aggregate, got %d: %+v", len(events), events)
+	}
+	if !strings.Contains(events[5].Message, "2 additional failures in phase program_items") {
+		t.Fatalf("unexpected aggregate message: %q", events[5].Message)
+	}
+	if got := f.Run.Counters.Snapshot().Failures; got != 7 {
+		t.Fatalf("expected all failures counted, got %d", got)
 	}
 }

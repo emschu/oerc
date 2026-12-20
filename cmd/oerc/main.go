@@ -18,27 +18,28 @@ package main
 
 import (
 	"bufio"
-
+	"context"
 	"encoding/json"
 	"fmt"
-	"log"
-	"net/http"
 	"os"
 	"sort"
 	"time"
 
-	"github.com/pkg/profile"
-	"github.com/urfave/cli/v2"
 	_ "net/http/pprof"
+
+	"github.com/urfave/cli/v2"
 
 	"github.com/emschu/oerc/internal/app"
 	"github.com/emschu/oerc/internal/assets"
 	"github.com/emschu/oerc/internal/config"
 	"github.com/emschu/oerc/internal/fetch"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/server"
 )
 
 func main() {
+	cliLogger := logging.New(logging.Options{Writer: os.Stderr, Level: logging.LevelInfo}).
+		With(logging.Fields{Component: "cli"})
 	cliApp := &cli.App{
 		Name:                 "oerc",
 		Usage:                "Command line tool to manage the oerc application",
@@ -54,7 +55,6 @@ func main() {
 			{
 				Name: "fetch", Aliases: []string{"f"}, Usage: "Get latest data",
 				Action: func(c *cli.Context) error {
-					defer profileIfEnabled(c)()
 					a, err := startup(c)
 					if err != nil {
 						return err
@@ -70,7 +70,6 @@ func main() {
 					&cli.TimestampFlag{Name: "to", Usage: "Data range end date, YYYY-MM-DD", Layout: "2006-01-02"},
 				},
 				Action: func(c *cli.Context) error {
-					defer profileIfEnabled(c)()
 					start, end := c.Timestamp("from"), c.Timestamp("to")
 					if start == nil || end == nil {
 						return fmt.Errorf("invalid date range start or end given")
@@ -104,8 +103,9 @@ func main() {
 					if err != nil {
 						return err
 					}
-					log.Printf("%s\n", string(encoded))
-					log.Printf("Total request counter: %s\n", a.Store.GetSetting(c.Context, "general_request_counter").Value)
+					fmt.Fprintln(os.Stdout, string(encoded))
+					cliLogger.Info(c.Context, fmt.Sprintf("Total request counter: %s",
+						a.Store.GetSetting(c.Context, "general_request_counter").Value))
 					return nil
 				},
 			},
@@ -117,14 +117,15 @@ func main() {
 						return err
 					}
 					defer a.Close()
-					log.Printf("Trying to start server at http://%s:%d ...\n", a.Config.ServerHost, a.Config.ServerPort)
+					cliLogger.Info(c.Context, fmt.Sprintf("Trying to start server at http://%s:%d",
+						a.Config.ServerHost, a.Config.ServerPort))
 					return server.StartServer(c.Context, a)
 				},
 			},
 			{
 				Name: "init", Aliases: []string{"i"}, Usage: "Initial database and configuration setup check",
 				Action: func(c *cli.Context) error {
-					cfg, err := initialConfig(c)
+					cfg, err := initialConfig(c, cliLogger)
 					if err != nil {
 						return err
 					}
@@ -149,14 +150,14 @@ func main() {
 			{
 				Name: "clear", Usage: "Clear the database. Be careful!",
 				Subcommands: []*cli.Command{
-					clearCommand("log", "Clears all logs", "logs"),
-					clearCommand("recommendations", "Clears all recommendations", "recommendations"),
-					clearCommand("recommendations-old", "Clears old recommendations", "recommendations-old"),
-					clearCommand("overlaps", "Reset overlap status of all program items", "overlaps"),
+					clearCommand(cliLogger, "log", "Clears all logs", "logs"),
+					clearCommand(cliLogger, "recommendations", "Clears all recommendations", "recommendations"),
+					clearCommand(cliLogger, "recommendations-old", "Clears old recommendations", "recommendations-old"),
+					clearCommand(cliLogger, "overlaps", "Reset overlap status of all program items", "overlaps"),
 				},
 				Flags: []cli.Flag{&cli.BoolFlag{Name: "force", Aliases: []string{"f"}}},
 				Action: func(c *cli.Context) error {
-					return runClear(c, "all")
+					return runClear(c, cliLogger, "all")
 				},
 			},
 			{
@@ -201,7 +202,8 @@ func main() {
 					if c.Timestamp("to") != nil {
 						end = *c.Timestamp("to")
 					}
-					log.Printf("Exporting XMLTV data from %s to %s\n", start.Format("2006-01-02"), end.Format("2006-01-02"))
+					cliLogger.Info(c.Context, fmt.Sprintf("Exporting XMLTV data from %s to %s",
+						start.Format("2006-01-02"), end.Format("2006-01-02")))
 					content, err := a.ExportXMLTV(c.Context, start, end)
 					if err != nil {
 						return err
@@ -217,21 +219,24 @@ func main() {
 	sort.Sort(cli.FlagsByName(cliApp.Flags))
 	sort.Sort(cli.CommandsByName(cliApp.Commands))
 	if err := cliApp.Run(os.Args); err != nil {
-		log.Fatal(err)
+		if !logging.IsLogged(err) {
+			cliLogger.Error(context.Background(), err.Error())
+		}
+		os.Exit(1)
 	}
 }
 
-func clearCommand(name, usage, scope string) *cli.Command {
+func clearCommand(cliLogger *logging.Logger, name, usage, scope string) *cli.Command {
 	return &cli.Command{
 		Name: name, Usage: usage,
 		Flags:  []cli.Flag{&cli.BoolFlag{Name: "force", Aliases: []string{"f"}}},
-		Action: func(c *cli.Context) error { return runClear(c, scope) },
+		Action: func(c *cli.Context) error { return runClear(c, cliLogger, scope) },
 	}
 }
 
-func runClear(c *cli.Context, scope string) error {
+func runClear(c *cli.Context, cliLogger *logging.Logger, scope string) error {
 	if !c.Bool("force") {
-		log.Printf("Please set the '--force=true' flag to confirm.\n")
+		cliLogger.Info(c.Context, "Please set the '--force=true' flag to confirm.")
 		return nil
 	}
 	a, err := startup(c)
@@ -256,7 +261,7 @@ func startup(c *cli.Context) (*app.App, error) {
 	return app.New(*cfg)
 }
 
-func initialConfig(c *cli.Context) (*config.AppConfig, error) {
+func initialConfig(c *cli.Context, cliLogger *logging.Logger) (*config.AppConfig, error) {
 	cfg, found, err := config.Load(c.Path("config"), true)
 	if err != nil {
 		return nil, err
@@ -278,7 +283,7 @@ func initialConfig(c *cli.Context) (*config.AppConfig, error) {
 	if err := os.WriteFile(defaultPath, content, 0600); err != nil {
 		return nil, fmt.Errorf("create default configuration at %s: %w", defaultPath, err)
 	}
-	log.Printf("Created default configuration at '%s'.\n", defaultPath)
+	cliLogger.Info(c.Context, fmt.Sprintf("Created default configuration at %s", defaultPath))
 	cfg, _, err = config.Load(defaultPath, false)
 	if err != nil {
 		return nil, err
@@ -287,18 +292,4 @@ func initialConfig(c *cli.Context) (*config.AppConfig, error) {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
 	return cfg, nil
-}
-
-func profileIfEnabled(c *cli.Context) func() {
-	cfg, found, err := config.Load(c.Path("config"), true)
-	if err != nil || !found || !cfg.ProfilingEnabled {
-		return func() {}
-	}
-	go func() {
-		if err := http.ListenAndServe("127.0.0.1:9999", nil); err != nil {
-			log.Printf("profiling endpoint: %v\n", err)
-		}
-	}()
-	p := profile.Start(profile.MemProfile)
-	return p.Stop
 }

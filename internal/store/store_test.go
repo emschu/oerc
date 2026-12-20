@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/emschu/oerc/internal/config"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 )
 
@@ -80,7 +81,7 @@ func TestSettings(t *testing.T) {
 func TestEventLogAndClear(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	if err := s.LogEvent(ctx, "a test message", false); err != nil {
+	if err := s.AppendEvent(ctx, logging.Event{Level: "info", Component: "fetch", Source: "ARD", RunID: "run-1", Message: "a test message"}); err != nil {
 		t.Fatalf("log event: %v", err)
 	}
 	var count int64

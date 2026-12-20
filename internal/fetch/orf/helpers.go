@@ -20,21 +20,16 @@ package orf
 import (
 	"context"
 	"fmt"
-	"log"
-
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 )
 
 func (o *ORFParser) logError(ctx context.Context, msg string) {
-	if err := o.Fetcher.Log(ctx, msg, true); err != nil {
-		log.Printf("event log: %v", err)
-	}
+	o.Fetcher.ReportFailure(ctx, msg)
 }
 
 func (o *ORFParser) logInfo(ctx context.Context, msg string) {
-	if err := o.Fetcher.Log(ctx, msg, false); err != nil {
-		log.Printf("event log: %v", err)
-	}
+	logging.From(ctx).Info(ctx, msg)
 }
 
 func (o *ORFParser) saveProgramEntry(ctx context.Context, entry *model.ProgramEntry) {

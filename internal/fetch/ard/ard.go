@@ -21,13 +21,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"log"
 	"math"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/emschu/oerc/internal/fetch"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 )
 
@@ -125,13 +125,9 @@ func (a *ARDParser) HandleDay(ctx context.Context, channel model.Channel, day ti
 			entryTitle += " - " + model.TrimAndSanitizeString(item.CoreSubline)
 		}
 		programEntry.Title = entryTitle
-		programEntry.Description = model.TrimAndSanitizeString(item.Synopsis)
+		programEntry.Description = model.TrimAndSanitizeStringWithNewLines(item.Synopsis)
 
 		var startDate, endDate = item.BroadcastedOn, item.BroadcastEnd
-		// atm it is not clear which information "BeginNet" contains - sometimes it seems to be the real broadcasting _end_ time.
-		//if !item.BeginNet.IsZero() {
-		//	startDate = item.BeginNet
-		//}
 		if startDate.IsZero() || endDate.IsZero() || startDate.After(endDate) {
 			a.logError(ctx, fmt.Sprintf("Invalid start date '%s' or end date '%s' for program entry with hash '%s'", startDate, endDate, programEntry.Hash))
 			a.Fetcher.Run.IncrSkippedPE()
@@ -194,8 +190,8 @@ func (a *ARDParser) HandleDay(ctx context.Context, channel model.Channel, day ti
 		*programEntryList = append(*programEntryList, programEntry)
 	}
 
-	if a.Fetcher.Config.Debug && len(*programEntryList) > 0 {
-		log.Printf("ard channel program list has %d entries\n", len(*programEntryList))
+	if len(*programEntryList) > 0 {
+		logging.From(ctx).Debug(ctx, fmt.Sprintf("ARD channel program list has %d entries", len(*programEntryList)))
 	}
 }
 
@@ -220,9 +216,7 @@ func (a *ARDParser) fetchProgramItemsOfDay(ctx context.Context, channel model.Ch
 			}
 		}
 	}
-	if a.Fetcher.Config.Debug {
-		log.Printf("Received response from url '%s': %v", url, response)
-	}
+	logging.From(ctx).Debug(ctx, fmt.Sprintf("Received ARD response from %s with %d items", url, len(flattenedProgramItems)))
 	return flattenedProgramItems, nil
 }
 
@@ -230,25 +224,16 @@ func getArdAPIResponse[T any](a *ARDParser, ctx context.Context, url string) (*T
 	headers := map[string]string{}
 	resp, err := a.Fetcher.DoGetRequest(ctx, url, headers, 3)
 	if err != nil {
-		errMsg := fmt.Sprintf("Problem fetching URL '%s' with error '%v'", url, err)
-		a.logError(ctx, errMsg)
-		log.Println(errMsg)
 		return nil, err
 	}
 	if resp == nil {
 		// doGetRequest can return (nil, nil) after exhausted retries with an empty body
-		errMsg := fmt.Sprintf("No response received for URL '%s'", url)
-		a.logError(ctx, errMsg)
-		log.Println(errMsg)
 		return nil, fmt.Errorf("no response received for url '%s'", url)
 	}
 	var response T
 	jsonErr := json.Unmarshal([]byte(*resp), &response)
 	if jsonErr != nil {
-		errMsg := fmt.Sprintf("Invalid json format in ard api response. url: '%s'", url)
-		a.logError(ctx, errMsg)
-		log.Println(errMsg)
-		return nil, jsonErr
+		return nil, fmt.Errorf("invalid JSON in ARD API response: %w", jsonErr)
 	}
 	return &response, nil
 }
@@ -259,25 +244,16 @@ func getArdAPIResponseForTvShows[T any](a *ARDParser, ctx context.Context, url s
 	}
 	resp, err := a.Fetcher.DoGetRequest(ctx, url, headers, 3)
 	if err != nil {
-		errMsg := fmt.Sprintf("Problem fetching URL '%s' with error '%v'", url, err)
-		a.logError(ctx, errMsg)
-		log.Println(errMsg)
 		return nil, err
 	}
 	if resp == nil {
 		// doGetRequest can return (nil, nil) after exhausted retries with an empty body
-		errMsg := fmt.Sprintf("No response received for URL '%s'", url)
-		a.logError(ctx, errMsg)
-		log.Println(errMsg)
 		return nil, fmt.Errorf("no response received for url '%s'", url)
 	}
 	var response T
 	jsonErr := json.Unmarshal([]byte(*resp), &response)
 	if jsonErr != nil {
-		errMsg := fmt.Sprintf("Invalid json format in ard api response. url: '%s'", url)
-		a.logError(ctx, errMsg)
-		log.Println(errMsg)
-		return nil, jsonErr
+		return nil, fmt.Errorf("invalid JSON in ARD TV show API response: %w", jsonErr)
 	}
 	return &response, nil
 }
@@ -306,7 +282,7 @@ func filterValidArdImageLinks(a *ARDParser, ctx context.Context, imageLinks []mo
 // method to fetch all tv show data
 func (a *ARDParser) FetchTVShows(ctx context.Context) {
 	if !a.Fetcher.Config.EnableTVShowCollection || a.Fetcher.IsRecentlyFetched() {
-		a.LogRecentFetch("Skip update of ard tv shows")
+		a.LogRecentFetch(ctx, "Skip update of ARD TV shows")
 		return
 	}
 
@@ -320,7 +296,7 @@ func (a *ARDParser) FetchTVShows(ctx context.Context) {
 		// fetch sizes first
 		response, err := getArdAPIResponseForTvShows[ardAPITvShowResponse](a, ctx, fmt.Sprintf("%s?pageSize=5", apiURL))
 		if err != nil || response == nil {
-			a.logError(ctx, fmt.Sprintf("Problem fetching URL for tv show:'%s'", apiURL))
+			a.logError(ctx, fmt.Sprintf("Problem fetching ARD TV show list %s: %v", apiURL, err))
 			continue
 		}
 		var pageSizeLimit = 200
@@ -331,7 +307,7 @@ func (a *ARDParser) FetchTVShows(ctx context.Context) {
 			singlePageURL := fmt.Sprintf("%s?pageSize=%d&pageNumber=%d", apiURL, pageSizeLimit, page)
 			response, err = getArdAPIResponseForTvShows[ardAPITvShowResponse](a, ctx, singlePageURL)
 			if err != nil || response == nil {
-				a.logError(ctx, fmt.Sprintf("Problem fetching URL for tv show:'%s'", singlePageURL))
+				a.logError(ctx, fmt.Sprintf("Problem fetching ARD TV show page %s: %v", singlePageURL, err))
 				continue
 			}
 			for _, teaser := range response.Teasers {

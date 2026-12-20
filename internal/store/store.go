@@ -35,6 +35,7 @@ import (
 	"gorm.io/gorm/schema"
 
 	"github.com/emschu/oerc/internal/config"
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 )
 
@@ -255,16 +256,18 @@ func (s *Store) setupChannels(ctx context.Context) error {
 	return nil
 }
 
-// LogEvent appends a message to the event log. Errors are also printed to stderr.
-func (s *Store) LogEvent(ctx context.Context, msg string, isError bool) error {
-	entry := &model.LogEntry{Message: model.TrimAndSanitizeString(msg)}
-	if err := s.DB.WithContext(ctx).Save(entry).Error; err != nil {
-		return fmt.Errorf("append event log entry: %w", err)
+// AppendEvent persists one event log entry. Callers handle persistence
+// failures as best-effort logging failures.
+func (s *Store) AppendEvent(ctx context.Context, event logging.Event) error {
+	entry := &model.LogEntry{
+		Level:      event.Level,
+		Component:  event.Component,
+		Source:     event.Source,
+		FetchRunID: event.RunID,
+		Message:    model.TrimAndSanitizeString(event.Message),
 	}
-	if isError {
-		log.Printf("error in parse process: '%s'\n", msg)
-	} else if s.Config.Debug {
-		log.Printf("info log: '%s'\n", msg)
+	if err := s.DB.WithContext(ctx).Create(entry).Error; err != nil {
+		return fmt.Errorf("append event log entry: %w", err)
 	}
 	return nil
 }

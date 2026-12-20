@@ -20,21 +20,16 @@ package zdf
 import (
 	"context"
 	"fmt"
-	"log"
-
+	"github.com/emschu/oerc/internal/logging"
 	"github.com/emschu/oerc/internal/model"
 )
 
 func (z *ZDFParser) logError(ctx context.Context, msg string) {
-	if err := z.Fetcher.Log(ctx, msg, true); err != nil {
-		log.Printf("event log: %v", err)
-	}
+	z.Fetcher.ReportFailure(ctx, msg)
 }
 
 func (z *ZDFParser) logInfo(ctx context.Context, msg string) {
-	if err := z.Fetcher.Log(ctx, msg, false); err != nil {
-		log.Printf("event log: %v", err)
-	}
+	logging.From(ctx).Info(ctx, msg)
 }
 
 func (z *ZDFParser) saveProgramEntry(ctx context.Context, entry *model.ProgramEntry) {
