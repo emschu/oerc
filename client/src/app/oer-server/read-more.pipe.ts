@@ -17,6 +17,7 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 import {Pipe, PipeTransform} from '@angular/core';
+import {splitHtmlAtVisibleLength} from './html-truncate.util';
 
 @Pipe({
   name: 'readMore',
@@ -27,14 +28,21 @@ export class ReadMorePipe implements PipeTransform {
   private maxCharsVisible = 750;
 
   transform(value: string | undefined, ...args: any[]): string | undefined {
-    if (value && value.toString().length > this.maxCharsVisible) {
-      let output = '<div class="d-inline-block">' + value.substr(0, this.maxCharsVisible) +
-        '<a class="read-more btn btn-link btn-sm">... More</a>';
-      output += '<div class="d-inline d-hide">' + value.substr(this.maxCharsVisible) + '</div>';
-      output += ' <a class="read-less btn btn-link btn-sm d-hide">Show Less</a>';
-      output += '</div>';
-      return output;
+    if (!value) {
+      return value;
     }
-    return value;
+    const {preview, remainder} = splitHtmlAtVisibleLength(value.toString(), this.maxCharsVisible);
+    if (!remainder) {
+      return value;
+    }
+    // The toggle links are siblings of the text, never children of an inline
+    // element from the description, so the click handler always finds them.
+    let output = '<div class="read-more-container d-inline-block">';
+    output += '<div class="read-more-preview d-inline">' + preview + '</div>';
+    output += '<a class="read-more btn btn-link btn-sm">... More</a>';
+    output += '<div class="read-more-details d-inline d-hide">' + remainder + '</div>';
+    output += ' <a class="read-less btn btn-link btn-sm d-hide">Show Less</a>';
+    output += '</div>';
+    return output;
   }
 }

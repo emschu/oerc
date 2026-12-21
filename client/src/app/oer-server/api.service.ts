@@ -17,11 +17,12 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 import {Injectable, signal, WritableSignal} from '@angular/core';
-import {HttpClient} from '@angular/common/http';
-import {EMPTY, Observable, Subscription} from 'rxjs';
+import {HttpClient, HttpErrorResponse} from '@angular/common/http';
+import {EMPTY, Observable, Subscription, throwError} from 'rxjs';
 import {
   Channel,
   ChannelResponse,
+  LogFilters,
   LogEntryResponse,
   Pong,
   ProgramEntry,
@@ -160,8 +161,22 @@ export class ApiService {
     return this.get<ProgramEntry>(url);
   }
 
-  public logEntries(page: number): Observable<LogEntryResponse> {
-    const url = `${this.apiEndpoint}/log?page=${page}`;
+  public logEntries(page: number, filters: LogFilters = {}): Observable<LogEntryResponse> {
+    const params = new URLSearchParams();
+    params.set('page', String(page));
+    if (filters.level) {
+      params.set('level', filters.level);
+    }
+    if (filters.component) {
+      params.set('component', filters.component);
+    }
+    if (filters.source) {
+      params.set('source', filters.source);
+    }
+    if (filters.fetch_run_id) {
+      params.set('fetch_run_id', filters.fetch_run_id);
+    }
+    const url = `${this.apiEndpoint}/log?${params.toString()}`;
     return this.get<LogEntryResponse>(url);
   }
 
@@ -235,9 +250,18 @@ export class ApiService {
     });
   }
 
-  search(searchKey: string): Observable<ProgramEntry[]> {
+  search(searchKey: string, from?: string | null, to?: string | null): Observable<ProgramEntry[]> {
     this._isLoadingSubject.set(true);
-    return this.get<ProgramEntry[]>(this.apiEndpoint + '/search?query=' + encodeURIComponent(searchKey));
+    const params: { [key: string]: string } = {query: searchKey};
+    // Only send the boundaries if a complete range was selected. Omitting both lets
+    // the server apply its default search range.
+    if (from && to) {
+      params.from = from;
+      params.to = to;
+    }
+    // 4xx answers (e.g. an invalid range) are propagated to the caller, so the search view
+    // can leave its loading state without flagging the whole API as unavailable.
+    return this.get<ProgramEntry[]>(this.apiEndpoint + '/search', {params}, true);
   }
 
   updateStatus(): void {
@@ -254,9 +278,11 @@ export class ApiService {
    *
    * @param url
    * @param options
+   * @param propagateClientErrors rethrow 4xx responses to the caller instead of
+   *   swallowing them and flagging the API as being in errors
    * @private
    */
-  private get<T>(url: string, options = {}): Observable<T> {
+  private get<T>(url: string, options = {}, propagateClientErrors = false): Observable<T> {
     if (!url.endsWith('/ping') && ((this._isInErrorsSubject() || this._isLiveSubject() === false))) {
       console.log(`api in errors or not live. Skipping request to url ${url}.`);
       return EMPTY;
@@ -272,6 +298,10 @@ export class ApiService {
         }
       ),
       catchError(err => {
+        if (propagateClientErrors && err instanceof HttpErrorResponse && err.status >= 400 && err.status < 500) {
+          console.error('http GET call rejected', url, err);
+          return throwError(() => err);
+        }
         if (err.name === 'TimeoutError') {
           console.log('request timeout reached!', err);
         }

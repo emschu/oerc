@@ -1,5 +1,17 @@
 # Changelog oerc
 
+## 0.27.0 - 2026/12/21
+- New project structure
+- API: add time range (`from`, `to`) and `channel_id` filter to the `/search` endpoint
+- Add a human-readable API documentation (`docs/API.md`) and link it from the README
+- UI: Make top bar sticky and table fits window height
+- UI: Make "... More" handling more robust
+- UI: Add a new status section
+- UI: Add time-range selector to search (the default range follows `SearchDaysInFuture`)
+- Revamp application logging
+- SQLite: use the pure-Go driver (no cgo required), so all cross-compiled release binaries and the Docker image can use SQLite. Existing SQLite databases keep working
+- Development: `make test` and `make cover` only run the project packages
+
 ## 0.26.0 - 2026/11/08
 - Fix wrong date formatting in SRF integration
 - Fix XMLTV export to emit a valid `<tv>` root and limit the XMLTV endpoint to 14 days

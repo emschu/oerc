@@ -18,11 +18,12 @@
  */
 import {ChangeDetectionStrategy, Component, inject, OnDestroy, OnInit} from '@angular/core';
 import {ApiService} from '../api.service';
-import {LogEntryResponse} from '../entities';
+import {LogEntry, LogEntryResponse, LogFilters} from '../entities';
 import {Subscription} from 'rxjs';
 import {NavigationEnd, Router} from '@angular/router';
 import {filter} from 'rxjs/operators';
 import {AppDatePipe} from '../../util/app-date.pipe';
+import {FormsModule} from '@angular/forms';
 
 @Component({
   selector: 'app-logdashboard',
@@ -31,7 +32,8 @@ import {AppDatePipe} from '../../util/app-date.pipe';
   changeDetection: ChangeDetectionStrategy.Eager,
   standalone: true,
   imports: [
-    AppDatePipe
+    AppDatePipe,
+    FormsModule
   ]
 })
 export class LogDashboardComponent implements OnInit, OnDestroy {
@@ -39,6 +41,10 @@ export class LogDashboardComponent implements OnInit, OnDestroy {
   public currentPage = 1;
   public totalPages = 0;
   public totalEntryCount = 0;
+  public filters: LogFilters = {level: '', component: '', source: '', fetch_run_id: ''};
+  public readonly levels = ['info', 'warn', 'error'];
+  public readonly components = ['fetch', 'overlap', 'search'];
+  public readonly sources = ['ARD', 'ZDF', 'ORF', 'SRF'];
 
   private apiService = inject(ApiService);
   private router = inject(Router);
@@ -79,9 +85,27 @@ export class LogDashboardComponent implements OnInit, OnDestroy {
     this.loadLog();
   }
 
+  public applyFilters(): void {
+    this.currentPage = 1;
+    this.loadLog();
+  }
+
+  public clearFilters(): void {
+    this.filters = {level: '', component: '', source: '', fetch_run_id: ''};
+    this.applyFilters();
+  }
+
+  public levelLabel(entry: LogEntry): string {
+    return entry.level || 'legacy';
+  }
+
+  public displayValue(value: string): string {
+    return value || '—';
+  }
+
   private loadLog(): void {
     this.apiService.isLoadingSubject.set(true);
-    this.logEntrySubscription = this.apiService.logEntries(this.currentPage - 1).subscribe(value => {
+    this.logEntrySubscription = this.apiService.logEntries(this.currentPage - 1, this.filters).subscribe(value => {
       this.logEntries = value;
       this.totalPages = value.page_count;
       this.totalEntryCount = value.entry_count;

@@ -12,8 +12,8 @@
 ~ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 ~ GNU Affero General Public License for more details.
 ~
-~ You should have received a copy of the GNU Affero General Public
-~ License along with this program.
+~ You should have received a copy of the GNU Affero General Public License
+~ along with this program.
 ~ If not, see <https://www.gnu.org/licenses/>.
 -->
 <div class="columns head-section">
@@ -23,12 +23,47 @@
         <h3>Log entries @if (logEntries && logEntries.size > 0) {
           <span>({{ logEntries.elements.length }} entries out of {{ totalEntryCount }})</span>
         }</h3>
+        <form class="log-filters" (ngSubmit)="applyFilters()">
+          <label>
+            <span>Level</span>
+            <select name="level" [(ngModel)]="filters.level">
+              <option value="">All</option>
+              @for (level of levels; track level) {
+                <option [value]="level">{{ level }}</option>
+              }
+            </select>
+          </label>
+          <label>
+            <span>Component</span>
+            <select name="component" [(ngModel)]="filters.component">
+              <option value="">All</option>
+              @for (component of components; track component) {
+                <option [value]="component">{{ component }}</option>
+              }
+            </select>
+          </label>
+          <label>
+            <span>Source</span>
+            <select name="source" [(ngModel)]="filters.source">
+              <option value="">All</option>
+              @for (source of sources; track source) {
+                <option [value]="source">{{ source }}</option>
+              }
+            </select>
+          </label>
+          <label>
+            <span>Fetch run</span>
+            <input name="fetch_run_id" type="text" [(ngModel)]="filters.fetch_run_id" placeholder="run ID">
+          </label>
+          <button class="btn btn-primary btn-sm" type="submit">Apply filters</button>
+          <button class="btn btn-sm" type="button" (click)="clearFilters()">Clear</button>
+        </form>
       </div>
     </div>
   </div>
 </div>
 <div class="columns flex-centered">
-  <div class="column col-10">
+  <div class="column col-12">
 
     @if (logEntries) {
       @if (logEntries.size === 0) {
@@ -40,13 +75,25 @@
           <table>
             <thead>
               <tr>
+                <th class="col_level">Level</th>
+                <th class="col_component">Component</th>
+                <th class="col_source">Source</th>
+                <th class="col_run">Fetch run</th>
                 <th class="col_date">Time</th>
                 <th class="col_message">Message</th>
               </tr>
             </thead>
             <tbody>
-              @for (item of logEntries.elements; track item) {
+              @for (item of logEntries.elements; track item.id) {
                 <tr>
+                  <td class="col_level">
+                    <span class="log-level" [class.log-level-info]="item.level === 'info'"
+                          [class.log-level-warn]="item.level === 'warn'"
+                          [class.log-level-error]="item.level === 'error'">{{ levelLabel(item) }}</span>
+                  </td>
+                  <td class="col_component">{{ displayValue(item.component) }}</td>
+                  <td class="col_source">{{ displayValue(item.source) }}</td>
+                  <td class="col_run">{{ displayValue(item.fetch_run_id) }}</td>
                   <td class="col_date">{{ item.created_at | appDate:'full' }}</td>
                   <td class="col_message" [innerHTML]="item.message"></td>
                 </tr>

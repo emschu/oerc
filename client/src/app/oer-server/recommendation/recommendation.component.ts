@@ -64,8 +64,8 @@ export class RecommendationComponent extends AbstractReadMoreComponent implement
   }
 
   @HostListener('click', ['$event'])
-  onClick(e: any): void {
-    if (e?.target?.classList.contains('read-more')) {
+  onClick(e: Event): void {
+    if ((e.target as Element | null)?.closest?.('.read-more, .read-less')) {
       this.onReadMore(e);
     }
   }

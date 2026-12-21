@@ -19,7 +19,7 @@ Be sure to run `make build` (if you updated something there) before filing a pul
    ```
    This will:
     - Download Go dependencies
-    - Install required tools (go.rice, revive)
+    - Install required tools (revive)
     - Install schemathesis for API testing
 
 3. Configure the database:
@@ -47,7 +47,7 @@ Be sure to run `make build` (if you updated something there) before filing a pul
   ```bash
   make frontend
   ```
-  This builds the frontend and generates the static rice box file
+  This builds the frontend and refreshes the embedded assets in `internal/assets/client`
 
 ### Testing Information
 
@@ -72,14 +72,15 @@ Be sure to run `make build` (if you updated something there) before filing a pul
   This starts a local server and runs OpenAPI schema conformity tests against it
 
 ### Project Structure
-- Main application code is in the root directory
-- Frontend client code is in the `client/` directory
-- API specifications are in the `spec/` directory
-- Configuration templates are in the `config/` directory
+- CLI entry point is `cmd/oerc/main.go`; application code lives in `internal/`
+- Frontend client source is in the `client/` directory
+- Embedded API specification is in `internal/assets/spec/`
+- Configuration templates are in `internal/assets/config/`
+- Embedded browser client is in `internal/assets/client/`
 
 ### Database
 - The project uses GORM as an ORM
-- Models are defined in `models.go`
+- Models are defined in `internal/model/`
 - For testing, an in-memory SQLite database is used
 
 #### Development PostgreSQL Container

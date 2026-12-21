@@ -54,6 +54,9 @@ jobs:
           npm ci
 
       - name: Build Codebase
+        run: make frontend
+
+      - name: Build Codebase
         run: make build
 
       - name: Unit Tests

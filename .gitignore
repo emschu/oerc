@@ -4,7 +4,8 @@ vendor
 out
 docs/.hypothesis
 .hypothesis
-oerc
+.schemathesis
+/oerc
 cover.out
 cover.html
 server.PID

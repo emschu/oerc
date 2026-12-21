@@ -18,28 +18,16 @@
  */
 
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ApiService } from '../api.service';
-import { BehaviorSubject } from 'rxjs';
 
 import { XmltvComponent } from './xmltv.component';
 
 describe('XmltvComponent', () => {
   let component: XmltvComponent;
   let fixture: ComponentFixture<XmltvComponent>;
-  let apiServiceMock: any;
 
   beforeEach(async () => {
-    apiServiceMock = {
-      updateStatus: jasmine.createSpy('updateStatus'),
-      statusSubject: new BehaviorSubject<any>(null),
-      isWindowOpenedSubject: new BehaviorSubject<boolean>(true)
-    };
-
     await TestBed.configureTestingModule({
-      declarations: [XmltvComponent],
-      providers: [
-        { provide: ApiService, useValue: apiServiceMock }
-      ]
+      imports: [XmltvComponent]
     })
     .compileComponents();
 

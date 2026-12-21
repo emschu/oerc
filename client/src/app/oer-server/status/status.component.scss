@@ -18,3 +18,16 @@
 table {
   width: auto;
 }
+
+.status-table {
+  max-width: 100%;
+}
+
+.status-table td,
+.status-table th {
+  white-space: nowrap;
+}
+
+.card-body {
+  overflow-x: auto;
+}

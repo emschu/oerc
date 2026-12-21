@@ -22,24 +22,21 @@
  */
 export abstract class AbstractReadMoreComponent {
   /**
-   * call this method from the subclasses
+   * Toggles the text produced by {@link ReadMorePipe}. Uses class based lookups
+   * in the container instead of siblings, because the sanitized HTML may wrap
+   * the toggle link in inline elements from the description.
    *
-   * @param e an Event instance
+   * @param e a click Event
    */
-  onReadMore(e: any): void {
-    if (e.target && e.target.parentNode.classList.contains('keyword-search')) {
-      const parentNode: Element = e.target.parentNode;
-      // inject a "span"
-      parentNode?.parentNode?.append('</span>');
-      if (e.target.nextSibling) {
-        e.target.nextSibling.innerText = e.target.nextSibling.innerText.replace('</span>');
-      }
-      parentNode.classList.add('read-more-break');
-    } else {
-      e.target?.nextSibling?.classList.remove('d-hide');
+  onReadMore(e: Event): void {
+    const clicked = (e.target as Element | null)?.closest?.('.read-more, .read-less');
+    const container = clicked?.closest('.read-more-container');
+    if (!clicked || !container) {
+      return;
     }
-    e.target?.classList.add('d-hide');
-    e.target?.nextSibling?.nextSibling?.classList?.remove('d-hide');
-    // TODO add/implement less btn?
+    const expanded = clicked.classList.contains('read-more');
+    container.querySelector('.read-more')?.classList.toggle('d-hide', expanded);
+    container.querySelector('.read-more-details')?.classList.toggle('d-hide', !expanded);
+    container.querySelector('.read-less')?.classList.toggle('d-hide', !expanded);
   }
 }

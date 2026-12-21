@@ -17,11 +17,10 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 import { TestBed, ComponentFixture } from '@angular/core/testing';
-import { RouterTestingModule } from '@angular/router/testing';
+import { provideRouter } from '@angular/router';
+import { signal } from '@angular/core';
 import { ApiService } from './oer-server/api.service';
-import { of, BehaviorSubject } from 'rxjs';
 import { AppComponent } from './app.component';
-import { NO_ERRORS_SCHEMA } from '@angular/core';
 
 describe('AppComponent', () => {
   let fixture: ComponentFixture<AppComponent>;
@@ -30,21 +29,19 @@ describe('AppComponent', () => {
   beforeEach(async () => {
     apiServiceMock = {
       init: jasmine.createSpy('init'),
-      isLiveSubject: new BehaviorSubject<boolean | null>(null),
-      isWindowOpenedSubject: new BehaviorSubject<boolean>(true)
+      isLive: signal<boolean | null>(true),
+      isLoading: signal(false),
+      isWindowOpenedSubject: signal(true)
     };
 
     await TestBed.configureTestingModule({
       imports: [
-        RouterTestingModule
-      ],
-      declarations: [
         AppComponent
       ],
       providers: [
-        { provide: ApiService, useValue: apiServiceMock }
-      ],
-      schemas: [NO_ERRORS_SCHEMA]
+        { provide: ApiService, useValue: apiServiceMock },
+        provideRouter([])
+      ]
     }).compileComponents();
   });
 
