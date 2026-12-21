@@ -39,9 +39,17 @@ func SanitizeContent(content *string) string {
 	return sanitizerPolicy.Sanitize(*content)
 }
 
+// cleanTextEncoding removes byte sequences that are invalid in UTF-8 text
+// columns (invalid UTF-8 and NUL bytes).
+func cleanTextEncoding(rawString string) string {
+	res := strings.ToValidUTF8(rawString, "")
+	return strings.ReplaceAll(res, "\x00", "")
+}
+
 // TrimAndSanitizeString normalizes whitespace and sanitizes a string.
 func TrimAndSanitizeString(rawString string) string {
-	res := newLineMatcher.ReplaceAllString(rawString, "")
+	res := cleanTextEncoding(rawString)
+	res = newLineMatcher.ReplaceAllString(res, "")
 	res = tabMatcher.ReplaceAllString(res, "")
 	res = wsMatcher.ReplaceAllString(res, " ")
 	res = SanitizeContent(&res)
@@ -49,7 +57,8 @@ func TrimAndSanitizeString(rawString string) string {
 }
 
 func TrimAndSanitizeStringWithNewLines(rawString string) string {
-	res := tabMatcher.ReplaceAllString(rawString, "")
+	res := cleanTextEncoding(rawString)
+	res = tabMatcher.ReplaceAllString(res, "")
 	res = wsMatcher.ReplaceAllString(res, " ")
 	res = SanitizeContent(&res)
 	return strings.TrimSpace(res)

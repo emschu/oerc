@@ -173,10 +173,12 @@ id. `404` if the id is unknown.
 Searches the program entries by a query string within an optional time range and an
 optional channel filter. The query string (3-150 characters) is matched
 case-insensitively against the title and the description of every program entry.
+The query string must be valid UTF-8 and must not contain NUL bytes; invalid input
+is rejected with `400`.
 
 | Parameter | Description |
 |-----------|-------------|
-| `query` | **Required.** The search string (3-150 characters). |
+| `query` | **Required.** The search string (3-150 characters, valid UTF-8 without NUL bytes). |
 | `from` | Start of the requested time range (RFC3339). Programs overlapping this moment are included. |
 | `to` | End of the requested time range (RFC3339). Programs overlapping this moment are included. |
 | `channel_id` | Restrict the search to a single channel id, `0` (or omitted) means all channels. |
@@ -260,6 +262,9 @@ Entries written before context fields were introduced have empty context values.
 | `fetch_run_id` | Optional filter for one fetch run. |
 
 Filters are combined with logical AND and applied before pagination and counts.
+Filter values must be valid UTF-8 and must not contain NUL bytes; invalid filter
+values are rejected with `400`. Database failures are reported as `500` and the
+`elements` field is always an array (`[]` for an empty page or no matches).
 
 ### `GET /log/entry/{id}`
 

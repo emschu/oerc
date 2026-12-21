@@ -22,11 +22,11 @@ package server
 import (
 	"context"
 	"fmt"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -38,6 +38,12 @@ import (
 
 // searchMaxTimeRangeDays is the maximum allowed length of the time range of a search request
 const searchMaxTimeRangeDays = 21
+
+// isValidQueryText reports whether a free-text query parameter can be sent to
+// the database. PostgreSQL rejects invalid UTF-8 and NUL bytes in text values.
+func isValidQueryText(value string) bool {
+	return utf8.ValidString(value) && !strings.ContainsRune(value, '\x00')
+}
 
 // respondWithProgramOfWeb answers the request with the program data of the given
 // date range, database errors are answered with http 500 instead of terminating
@@ -417,29 +423,69 @@ func (s *Server) getLogEntriesHandler(context *gin.Context) {
 		page = 0
 	}
 
+	rawLevel := context.Query("level")
+	rawComponent := context.Query("component")
+	rawSource := context.Query("source")
+	rawRunID := context.Query("fetch_run_id")
+	for _, filter := range []string{rawLevel, rawComponent, rawSource, rawRunID} {
+		if !isValidQueryText(filter) {
+			context.JSON(http.StatusBadRequest, Error{
+				Status:  "400",
+				Message: "Invalid filter parameter: contains invalid characters",
+			})
+			return
+		}
+	}
+	level := strings.ToLower(strings.TrimSpace(rawLevel))
+	component := strings.TrimSpace(rawComponent)
+	source := strings.TrimSpace(rawSource)
+	runID := strings.TrimSpace(rawRunID)
+
 	db := s.Store.DB.WithContext(context.Request.Context())
 	filtered := func() *gorm.DB {
 		query := db.Model(&model.LogEntry{})
-		if level := strings.ToLower(strings.TrimSpace(context.Query("level"))); level != "" {
+		if level != "" {
 			query = query.Where("level = ?", level)
 		}
-		if component := strings.TrimSpace(context.Query("component")); component != "" {
+		if component != "" {
 			query = query.Where("component = ?", component)
 		}
-		if source := strings.TrimSpace(context.Query("source")); source != "" {
+		if source != "" {
 			query = query.Where("source = ?", source)
 		}
-		if runID := strings.TrimSpace(context.Query("fetch_run_id")); runID != "" {
+		if runID != "" {
 			query = query.Where("fetch_run_id = ?", runID)
 		}
 		return query
 	}
-	var logEntryList []model.LogEntry
-	var entryCount, pageCount, pageSize int64
-	filtered().Count(&entryCount)
-	pageSize = 250
-	pageCount = int64(math.Ceil(float64(entryCount) / float64(pageSize)))
-	filtered().Offset(int(page * pageSize)).Limit(int(pageSize)).Order("id desc").Find(&logEntryList)
+
+	logEntryList := make([]model.LogEntry, 0)
+	var entryCount, pageCount int64
+	const pageSize int64 = 250
+
+	if result := filtered().Count(&entryCount); result.Error != nil {
+		s.logger().Error(context.Request.Context(), fmt.Sprintf("Could not count log entries: %v", result.Error))
+		context.JSON(http.StatusInternalServerError, Error{Status: "500", Message: "Internal server error"})
+		return
+	}
+	pageCount = entryCount / pageSize
+	if entryCount%pageSize != 0 {
+		pageCount++
+	}
+	// Only query when the requested page exists; this also prevents overflow of
+	// page*pageSize for extreme, but valid, page numbers.
+	if page < pageCount {
+		result := filtered().
+			Offset(int(page * pageSize)).
+			Limit(int(pageSize)).
+			Order("id desc").
+			Find(&logEntryList)
+		if result.Error != nil {
+			s.logger().Error(context.Request.Context(), fmt.Sprintf("Could not fetch log entries: %v", result.Error))
+			context.JSON(http.StatusInternalServerError, Error{Status: "500", Message: "Internal server error"})
+			return
+		}
+	}
 	context.JSON(
 		http.StatusOK,
 		LogEntriesResponse{
@@ -567,7 +613,15 @@ func (s *Server) getRecommendationsAt(ctx context.Context, at time.Time, limit i
 
 func (s *Server) getSearchHandler(context *gin.Context) {
 	// get query string param
-	queryStr := model.TrimAndSanitizeString(context.Query("query"))
+	rawQuery := context.Query("query")
+	if !isValidQueryText(rawQuery) {
+		context.JSON(http.StatusBadRequest, Error{
+			Status:  "400",
+			Message: "Query string contains invalid characters!",
+		})
+		return
+	}
+	queryStr := model.TrimAndSanitizeString(rawQuery)
 	if queryStr == "" {
 		context.JSON(http.StatusBadRequest, Error{
 			Status:  "400",
@@ -575,7 +629,7 @@ func (s *Server) getSearchHandler(context *gin.Context) {
 		})
 		return
 	}
-	if len(queryStr) < 3 || len(queryStr) > 150 {
+	if utf8.RuneCountInString(queryStr) < 3 || utf8.RuneCountInString(queryStr) > 150 {
 		context.JSON(http.StatusBadRequest, Error{
 			Status:  "400",
 			Message: "Query string length has to be between 3 and 150 characters!",

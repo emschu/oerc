@@ -39,6 +39,17 @@ func TestTrimAndSanitizeString(t *testing.T) {
 	}
 }
 
+func TestTrimAndSanitizeStringRemovesInvalidTextBytes(t *testing.T) {
+	got := TrimAndSanitizeString(" a\x00b\xffc ")
+	if got != "abc" {
+		t.Fatalf("expected NUL and invalid UTF-8 bytes to be removed, got %q", got)
+	}
+	got = TrimAndSanitizeStringWithNewLines("a\x00b\xffc")
+	if got != "abc" {
+		t.Fatalf("expected NUL and invalid UTF-8 bytes to be removed with new lines, got %q", got)
+	}
+}
+
 func TestParseDate(t *testing.T) {
 	loc, err := time.LoadLocation("Europe/Berlin")
 	if err != nil {

@@ -115,6 +115,89 @@ func TestGetLogEntriesHandlerPagination(t *testing.T) {
 	}
 }
 
+func TestGetSearchHandlerRejectsInvalidQueryText(t *testing.T) {
+	s := newTestServer(t)
+	for _, query := range []string{"?query=00%00", "?query=abc%FF"} {
+		response := performGet(s, "/api/v2/search"+query, s.getSearchHandler)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for '%s', got %d: %s", query, response.Code, response.Body.String())
+		}
+	}
+	valid := performGet(s, "/api/v2/search?query=%C3%A4%C3%B6%C3%BC", s.getSearchHandler)
+	if valid.Code != http.StatusOK || valid.Body.String() != "[]" {
+		t.Fatalf("expected a three-character unicode query to be accepted, got %d: %s", valid.Code, valid.Body.String())
+	}
+}
+
+func TestGetLogEntriesHandlerRejectsInvalidFilterText(t *testing.T) {
+	s := newTestServer(t)
+	for _, query := range []string{
+		"?level=info%00",
+		"?component=abc%FF",
+		"?source=ARD%00",
+		"?fetch_run_id=run%00",
+	} {
+		response := performGet(s, "/api/v2/log"+query, s.getLogEntriesHandler)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for '%s', got %d: %s", query, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestGetLogEntriesHandlerEmptyResultIsEmptyArray(t *testing.T) {
+	s := newTestServer(t)
+	response := performGet(s, "/api/v2/log?component=does-not-exist", s.getLogEntriesHandler)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), `"elements":[]`) {
+		t.Fatalf("expected elements to be an empty array, got %s", response.Body.String())
+	}
+	var page LogEntriesResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if page.Elements == nil || len(*page.Elements) != 0 {
+		t.Fatalf("expected non-nil empty elements, got %+v", page.Elements)
+	}
+}
+
+func TestGetLogEntriesHandlerReturnsServerErrorOnDatabaseFailure(t *testing.T) {
+	s := newTestServer(t)
+	sqlDB, err := s.Store.DB.DB()
+	if err != nil {
+		t.Fatalf("get sql db: %v", err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+	response := performGet(s, "/api/v2/log", s.getLogEntriesHandler)
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on database failure, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestGetLogEntriesHandlerOutOfRangePage(t *testing.T) {
+	s := newTestServer(t)
+	if err := s.Store.DB.Create(&model.LogEntry{Level: "info", Message: "entry"}).Error; err != nil {
+		t.Fatalf("create log entry: %v", err)
+	}
+	response := performGet(s, "/api/v2/log?page=9223372036854775807", s.getLogEntriesHandler)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), `"elements":[]`) {
+		t.Fatalf("expected empty elements for an out-of-range page, got %s", response.Body.String())
+	}
+	var page LogEntriesResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if page.Elements == nil || len(*page.Elements) != 0 || page.Size != 0 || page.EntryCount != 1 || page.Page != 9223372036854775807 {
+		t.Fatalf("unexpected out-of-range page response: %+v", page)
+	}
+}
+
 func TestGetXMLTvHandlerRangeLimits(t *testing.T) {
 	s := newTestServer(t)
 	tooLarge := performGet(s, "/api/v2/xmltv?from=2026-01-01T00:00:00Z&to=2026-03-01T00:00:00Z", s.getXMLTvHandler)
