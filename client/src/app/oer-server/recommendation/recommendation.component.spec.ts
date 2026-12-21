@@ -17,8 +17,9 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
 import { ApiService } from '../api.service';
-import { of, BehaviorSubject } from 'rxjs';
+import { of } from 'rxjs';
 
 import { RecommendationComponent } from './recommendation.component';
 
@@ -29,14 +30,13 @@ describe('RecommendationComponent', () => {
 
   beforeEach(async () => {
     apiServiceMock = {
-      updateStatus: jasmine.createSpy('updateStatus'),
       recommendations: jasmine.createSpy('recommendations').and.returnValue(of([])),
-      statusSubject: new BehaviorSubject<any>(null),
-      isWindowOpenedSubject: new BehaviorSubject<boolean>(true)
+      isLoadingSubject: signal<boolean>(false),
+      getChannelById: jasmine.createSpy('getChannelById').and.returnValue(null)
     };
 
     await TestBed.configureTestingModule({
-      declarations: [ RecommendationComponent ],
+      imports: [ RecommendationComponent ],
       providers: [
         { provide: ApiService, useValue: apiServiceMock }
       ]

@@ -17,8 +17,9 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { of } from 'rxjs';
 import { ApiService } from '../api.service';
-import { BehaviorSubject } from 'rxjs';
 
 import { DashboardComponent } from './dashboard.component';
 
@@ -29,13 +30,17 @@ describe('DashboardComponent', () => {
 
   beforeEach(async () => {
     apiServiceMock = {
-      updateStatus: jasmine.createSpy('updateStatus'),
-      statusSubject: new BehaviorSubject<any>(null),
-      isWindowOpenedSubject: new BehaviorSubject<boolean>(true)
+      statusSubject: signal<any>(null),
+      programSubject: signal<any>(null),
+      channelsSignal: signal<any>(null),
+      isLoadingSubject: signal<boolean>(false),
+      fetchProgramForDay: jasmine.createSpy('fetchProgramForDay'),
+      entry: jasmine.createSpy('entry').and.returnValue(of(null)),
+      getChannelById: jasmine.createSpy('getChannelById').and.returnValue(null)
     };
 
     await TestBed.configureTestingModule({
-      declarations: [ DashboardComponent ],
+      imports: [ DashboardComponent ],
       providers: [
         { provide: ApiService, useValue: apiServiceMock }
       ]

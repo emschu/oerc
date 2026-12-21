@@ -26,7 +26,7 @@ describe('SpinnerComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      declarations: [ SpinnerComponent ]
+      imports: [ SpinnerComponent ]
     })
     .compileComponents();
   });

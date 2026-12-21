@@ -17,6 +17,9 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { provideRouter } from '@angular/router';
+import { ApiService } from '../oer-server/api.service';
 
 import { NavComponent } from './nav.component';
 
@@ -26,7 +29,11 @@ describe('NavComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      declarations: [ NavComponent ]
+      imports: [ NavComponent ],
+      providers: [
+        { provide: ApiService, useValue: { isLoading: signal(false) } },
+        provideRouter([])
+      ]
     })
     .compileComponents();
   });

@@ -16,12 +16,15 @@
  * License along with this program.
  * If not, see <https://www.gnu.org/licenses/>.
  */
-import { waitForAsync, ComponentFixture, TestBed } from '@angular/core/testing';
-import { FormsModule } from '@angular/forms';
-import { ApiService } from '../api.service';
-import { of, BehaviorSubject } from 'rxjs';
+import {ComponentFixture, TestBed, waitForAsync} from '@angular/core/testing';
 
-import { TimelineComponent } from './timeline.component';
+
+import {signal} from '@angular/core';
+import {FormsModule} from '@angular/forms';
+import {ApiService} from '../api.service';
+import {of} from 'rxjs';
+
+import {TimelineComponent} from './timeline.component';
 
 describe('TimelineComponent', () => {
   let component: TimelineComponent;
@@ -30,25 +33,22 @@ describe('TimelineComponent', () => {
 
   beforeEach(waitForAsync(() => {
     apiServiceMock = {
-      updateStatus: jasmine.createSpy('updateStatus'),
-      fetchChannels: jasmine.createSpy('fetchChannels').and.returnValue(of([])),
       fetchProgramForDay: jasmine.createSpy('fetchProgramForDay'),
-      statusSubject: new BehaviorSubject<any>(null),
-      channelSubjectVar: new BehaviorSubject<any[]>([]),
-      programSubject: new BehaviorSubject<any[]>([]),
-      isLoadingSubject: new BehaviorSubject<boolean>(false),
-      isInErrorsSubject: new BehaviorSubject<boolean>(false),
-      isWindowOpenedSubject: new BehaviorSubject<boolean>(true)
+      statusSubject: signal<any>(null),
+      channelsSignal: signal<any>(null),
+      programSubject: signal<any>(null),
+      isLoadingSubject: signal<boolean>(false),
+      entry: jasmine.createSpy('entry').and.returnValue(of(null)),
+      getChannelById: jasmine.createSpy('getChannelById').and.returnValue(null)
     };
 
     TestBed.configureTestingModule({
-      declarations: [ TimelineComponent ],
-      imports: [ FormsModule ],
+      imports: [TimelineComponent, FormsModule],
       providers: [
-        { provide: ApiService, useValue: apiServiceMock }
+        {provide: ApiService, useValue: apiServiceMock}
       ]
     })
-    .compileComponents();
+      .compileComponents();
   }));
 
   beforeEach(() => {

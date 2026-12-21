@@ -18,21 +18,33 @@
  */
 
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { of } from 'rxjs';
+import { ApiService } from '../api.service';
 
 import { ChannelsComponent } from './channels.component';
 
 describe('Channels', () => {
   let component: ChannelsComponent;
   let fixture: ComponentFixture<ChannelsComponent>;
+  let apiServiceMock: any;
 
   beforeEach(async () => {
+    apiServiceMock = {
+      channels: jasmine.createSpy('channels').and.returnValue(of({ data: [], size: 0 })),
+      updateChannelsOrder: jasmine.createSpy('updateChannelsOrder').and.returnValue(of({ data: [], size: 0 }))
+    };
+
     await TestBed.configureTestingModule({
-      imports: [ChannelsComponent]
+      imports: [ChannelsComponent],
+      providers: [
+        { provide: ApiService, useValue: apiServiceMock }
+      ]
     })
     .compileComponents();
 
     fixture = TestBed.createComponent(ChannelsComponent);
     component = fixture.componentInstance;
+    fixture.detectChanges();
     await fixture.whenStable();
   });
 

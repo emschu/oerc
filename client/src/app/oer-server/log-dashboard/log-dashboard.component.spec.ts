@@ -17,8 +17,10 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { ApiService } from '../api.service';
-import { of, BehaviorSubject } from 'rxjs';
+import { of } from 'rxjs';
 
 import { LogDashboardComponent } from './log-dashboard.component';
 
@@ -29,18 +31,17 @@ describe('LogdashboardComponent', () => {
 
   beforeEach(async () => {
     apiServiceMock = {
-      updateStatus: jasmine.createSpy('updateStatus'),
       logEntries: jasmine.createSpy('logEntries').and.returnValue(of({
         elements: [], size: 0, page: 0, page_count: 0, page_size: 250, entry_count: 0
       })),
-      statusSubject: new BehaviorSubject<any>(null),
-      isWindowOpenedSubject: new BehaviorSubject<boolean>(true)
+      isLoadingSubject: signal<boolean>(false)
     };
 
     await TestBed.configureTestingModule({
-      declarations: [ LogDashboardComponent ],
+      imports: [ LogDashboardComponent ],
       providers: [
-        { provide: ApiService, useValue: apiServiceMock }
+        { provide: ApiService, useValue: apiServiceMock },
+        { provide: Router, useValue: { events: of([]) } }
       ]
     })
     .compileComponents();
