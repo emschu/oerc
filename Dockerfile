@@ -17,7 +17,7 @@
 # If not, see <https://www.gnu.org/licenses/>.
 
 # Build
-FROM golang:1.26-alpine as build
+FROM golang:1.27-alpine as build
 RUN mkdir /app
 WORKDIR /app
 COPY go.mod ./
@@ -26,7 +26,7 @@ RUN go mod download && mkdir /app/project
 COPY . ./project
 RUN cd ./project && CGO_ENABLED=0 go build -o /app/oerc -ldflags "-s -w" ./cmd/oerc
 
-FROM golang:1.26-alpine
+FROM golang:1.27-alpine
 MAINTAINER emschu <emschu@mailbox.org>
 RUN mkdir /app && apk add --no-cache tzdata;
 WORKDIR /app
