@@ -11,7 +11,7 @@
   },
   "private": true,
   "dependencies": {
-    "@angular/cdk": "^22.3.4",
+    "@angular/cdk": "^22.3.5",
     "@angular/common": "^22.3.4",
     "@angular/core": "^22.3.4",
     "@angular/forms": "^22.3.4",
@@ -22,8 +22,8 @@
     "flatpickr": "^4.6.13",
     "rxjs": "^7.5.0",
     "spectre.css": "^0.5.9",
-    "vis-data": "^8.0.6",
-    "vis-timeline": "^8.6.2",
+    "vis-data": "^8.0.8",
+    "vis-timeline": "^8.8.5",
     "zone.js": "~0.16.4"
   },
   "devDependencies": {
@@ -31,7 +31,7 @@
     "@angular/cli": "^22.3.2",
     "@angular/compiler-cli": "^22.3.4",
     "@types/jasmine": "^6.0.0",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "eslint": "^10.17.0",
     "jasmine-core": "^6.0.1",
     "karma": "^6.3.19",
